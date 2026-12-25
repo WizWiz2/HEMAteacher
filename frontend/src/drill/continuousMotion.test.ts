@@ -3,7 +3,7 @@ import {createDrillRuntime,stepDrill} from './drillEngine';
 import {motionPatternFor} from './continuousMotion';
 import type {Drill} from './types';
 import {loadMotionFixture,loadDrills} from '../../test-fixtures/loadFixture.mjs';
-import {streamClip} from './motionEvaluation';
+import {mutate,streamClip} from './motionEvaluation';
 import {clipFeatures} from './motionTraining';
 const drill:Drill={id:'zornhau',name:'Zornhau',description:'',cameraView:'side',checkpoints:Array.from({length:4},(_,i)=>({id:`${i}`,title:'test',holdMs:5000}))};
 const pattern=motionPatternFor(drill.id)!;
@@ -53,3 +53,16 @@ describe('continuous attempts',()=>{
   expect(r.state).toBe('completed');expect(r.motion?.feedback?.join(' ')).toContain('корпус');
  });
 });
+
+it("does not accept a reverse playback of frontal strikes as a cut", () => {
+  const fx = loadMotionFixture(), drills = loadDrills();
+  const clips = fx.clips.filter(c => c.variant.startsWith("front:") && c.move && c.drill.endsWith("hau"));
+  expect(clips.length).toBeGreaterThan(0);
+  let accepted = 0;
+  for (const clip of clips) {
+    const drill = drills.find(d => d.id === clip.drill)!;
+    if (streamClip(clip, fx.names, drill).completed) accepted++;
+    expect(streamClip(mutate(clip, "reversed"), fx.names, drill).completed, clip.id).toBe(false);
+  }
+  expect(accepted).toBeGreaterThanOrEqual(28);
+}, 60000);

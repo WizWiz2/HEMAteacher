@@ -1,81 +1,153 @@
-// Builds src/follow/referenceClips.json: one looping reference skeleton per drill and camera view for the
-// follow-along mode, cut from clean master renders in the pose fixture (test-fixtures/motion-poses.json.gz).
-// Usage: node scripts/build-follow-references.mjs [--check]
+// Reconstruct the master render in metres once, then film it from both cameras.
+// The MediaPipe fixture is deliberately reserved for recognition: occlusion,
+// detector jitter and left/right swaps must never become teaching poses.
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { loadMotionFixture } from "../test-fixtures/loadFixture.mjs";
 
-const OUT = fileURLToPath(new URL("../src/follow/referenceClips.json", import.meta.url));
 export const JOINTS = ["nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist",
-  "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle", "left_foot_index", "right_foot_index"];
+  "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle", "left_foot_index", "right_foot_index", "head"];
 const DRILLS = ["zornhau", "scheitelhau", "krumphau", "zwerchhau", "schielhau", "advance", "retreat", "passing-step-forward", "passing-step-backward"];
-const FPS = 15, PAD_MS = 450;
-const LEVEL = { master: 0, experienced: 1, beginner: 2 };
+const mean = (a, b) => a.map((v, i) => (v + b[i]) / 2);
+const smooth = t => t * t * (3 - 2 * t);
+const pack = n => Math.round(n * 1000);
 
-const fixture = loadMotionFixture();
-const index = Object.fromEntries(fixture.names.map((n, i) => [n, i]));
-const view = c => (c.variant.startsWith("front:") || c.variant === "real:front" ? "front" : "side");
-
-function pick(drill, v) {
-  const pool = fixture.clips.filter(c => c.drill === drill && c.move && view(c) === v && !c.variant.startsWith("real")
-    && (v === "front" ? c.variant === "front:train" : c.variant === "main"));
-  pool.sort((a, b) => (LEVEL[a.level] ?? 3) - (LEVEL[b.level] ?? 3) || (a.body === "avg_longlimb_female" ? -1 : 0) - (b.body === "avg_longlimb_female" ? -1 : 0) || a.id.localeCompare(b.id));
-  return pool[0];
+// Blender side camera looks along +Y with a slight downward pitch. depth_m
+// is camera-space depth, not the noisy relative z supplied by a live detector.
+function reconstruct(source, frame) {
+  const { cam_loc: [cx, cy, cz], cam_look: [, ty, tz], sensor_width_mm, lens_mm } = source.camera;
+  const pitch = Math.atan2(tz - cz, ty - cy);
+  const aspect = source.resolution[1] / source.resolution[0];
+  const points = {};
+  frame.landmarks.forEach(([x, y, , , depth], i) => {
+    const span = depth * sensor_width_mm / lens_mm;
+    const up = (.5 - y) * aspect * span;
+    points[source.landmark_format.names[i]] = [
+      cx + (x - .5) * span,
+      cy + depth * Math.cos(pitch) - up * Math.sin(pitch),
+      cz + depth * Math.sin(pitch) + up * Math.cos(pitch),
+    ];
+  });
+  points.head = mean(points.left_ear, points.right_ear);
+  return points;
 }
 
-function point(clip, i, name) {
-  const p = clip.p[i], k = index[name];
-  if (!p?.length) return null;
-  return [p[3 * k] / 1e4 * clip.width, p[3 * k + 1] / 1e4 * clip.height, p[3 * k + 2] / 100];
+// Interpolate the rig's elevation and lateral angle at the SAME time as the
+// body. The fighter's right is -Y (screen left in the front camera).
+function blade(source, t) {
+  const tl = source.timeline_s;
+  const i = tl.findIndex(([end]) => end > t);
+  const [start, from] = tl[i - 1], [end, to] = tl[i];
+  const u = smooth((t - start) / (end - start));
+  const angle = key => (source.keyframes_used[from][key] * (1 - u) + source.keyframes_used[to][key] * u) * Math.PI / 180;
+  const a = angle("sword_ang"), b = angle("sword_lat");
+  return [Math.cos(a) * Math.cos(b), -Math.sin(b), Math.sin(a) * Math.cos(b)];
 }
 
-function build(clip) {
-  // Active span: frames where wrists/ankles move away from where they were a few frames earlier; the clip
-  // contains guard -> movement -> hold -> return -> guard, all of which loop naturally.
-  const moving = [];
-  for (let i = 3; i < clip.t.length; i++) {
-    let m = 0;
-    for (const n of ["left_wrist", "right_wrist", "left_ankle", "right_ankle"]) {
-      const a = point(clip, i, n), b = point(clip, i - 3, n);
-      if (a && b) m = Math.max(m, Math.hypot(a[0] - b[0], a[1] - b[1]) / clip.height);
+// The original rig sometimes moves a foot nearly 40 cm in a single frame.
+// Redistribute the same poses within each phase by a blend of elapsed time
+// and 3D travel. Both cameras and the sword use the same fractional frame.
+function playbackFrames(source, start, end, phases) {
+  const frames = source.frames.slice(start, end + 1).map(f => reconstruct(source, f));
+  const times = frames.map((_, i) => i);
+  for (const [from, to] of phases) {
+    const a = Math.round(from * source.fps) - start, b = Math.round(to * source.fps) - start;
+    const path = [0];
+    for (let i = a + 1; i <= b; i++) {
+      const travel = ["left_ankle", "right_ankle", "left_wrist", "right_wrist"].map(name =>
+        Math.hypot(...frames[i][name].map((x, j) => x - frames[i - 1][name][j])));
+      const before = blade(source, (start + i - 1) / source.fps);
+      const after = blade(source, (start + i) / source.fps);
+      const sweep = Math.hypot(...after.map((x, j) => x - before[j]));
+      path.push(path.at(-1) + .04 + Math.max(...travel, .45 * sweep));
     }
-    if (m > 0.006) moving.push(clip.t[i]);
+    for (let i = a + 1; i < b; i++) {
+      const at = path.at(-1) * (i - a) / (b - a);
+      const j = path.findIndex(d => d >= at);
+      times[i] = a + j - 1 + (at - path[j - 1]) / (path[j] - path[j - 1]);
+    }
   }
-  const first = clip.t[clip.p.findIndex(p => p.length)];
-  const start = Math.max(first, (moving[0] ?? clip.move[0]) - PAD_MS);
-  const end = Math.min(clip.t.at(-1), (moving.at(-1) ?? clip.move[1]) + PAD_MS);
-  // Normalise: origin at the hip centre of the first frame, unit = its shoulder-to-hip (torso) length.
-  const i0 = clip.t.findIndex((t, i) => t >= start && clip.p[i].length);
-  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const hip = mid(point(clip, i0, "left_hip"), point(clip, i0, "right_hip"));
-  const sh = mid(point(clip, i0, "left_shoulder"), point(clip, i0, "right_shoulder"));
-  const torso = Math.hypot(sh[0] - hip[0], sh[1] - hip[1]);
-  const frames = [];
-  for (let t = start; t <= end; t += 1000 / FPS) {
-    let i = clip.t.findIndex((x, k) => x >= t && clip.p[k].length);
-    if (i < 0) break;
-    const row = [];
-    for (const n of JOINTS) {
-      const p = point(clip, i, n);
-      row.push(p && p[2] >= 0.3 ? Math.round((p[0] - hip[0]) / torso * 1000) : null, p && p[2] >= 0.3 ? Math.round((p[1] - hip[1]) / torso * 1000) : null);
+  return times.map(time => {
+    const i = Math.floor(time), r = time - i;
+    const body = {};
+    for (const name of JOINTS) {
+      const a = frames[i][name], b = frames[Math.min(i + 1, frames.length - 1)][name];
+      body[name] = a.map((x, j) => x + (b[j] - x) * r);
     }
+    return { body, t: (start + time) / source.fps };
+  });
+}
+
+function build(source, view, id) {
+  const { timeline_s: tl, fps } = source;
+  const strike = id.endsWith("hau");
+  const onset = tl[1][0];
+  const target = strike ? "finish" : id.startsWith("passing") ? "settle" : "recover";
+  const finish = tl.find(([, name]) => name === target)[0];
+  const end = tl.at(-2)[0];
+  const startFrame = Math.floor((onset - .55) * fps);
+  const lastFrame = Math.ceil((end + .3) * fps);
+  const first = reconstruct(source, source.frames[startFrame]);
+  const final = reconstruct(source, source.frames[lastFrame]);
+  const origin = mean(first.left_hip, first.right_hip);
+  // Perspective is important: in front view the advancing foot gets lower and
+  // the body gets bigger. Both cameras stay fixed throughout the entire loop.
+  const project = ([x, y, z]) => {
+    const front = view === "front";
+    const depth = front ? x - origin[0] : origin[1] - y;
+    const k = 3.6 / (3.6 - depth);
+    return [(front ? y - origin[1] : x - origin[0]) * k, (1.25 - z) * k];
+  };
+  const centre = (points, joint) => mean(project(points["left_" + joint]), project(points["right_" + joint]));
+  const hip = centre(first, "hip"), shoulder = centre(first, "shoulder");
+  const torso = Math.hypot(shoulder[0] - hip[0], shoulder[1] - hip[1]);
+  const xy = p => project(p).map((n, i) => (n - hip[i]) / torso);
+  const frames = [], weapon = [];
+  const phases = strike ? [[onset, finish], [tl.findLast(([, name]) => name === target)[0], end]] : [];
+  for (const { t, body } of playbackFrames(source, startFrame, lastFrame, phases)) {
+    // Some renders return a few cm forward of the initial guard. Close that
+    // residual translation during recovery, never by jumping on the loop seam.
+    const recover = tl.at(-3)[0];
+    const blend = smooth(Math.max(0, Math.min(1, (t - recover) / (end - recover))));
+    const pose = {};
+    for (const joint of JOINTS) {
+      pose[joint] = body[joint].map((v, j) => v + blend * (first[joint][j] - final[joint][j]));
+    }
+    if (strike) {
+      const axis = blade(source, t);
+      const hands = mean(pose.left_wrist, pose.right_wrist);
+      const onSword = metres => hands.map((n, j) => n + axis[j] * metres);
+      // Use grip contact points instead of wrist bone centres in the drawing.
+      // Two hands 18 cm apart, right nearest the guard, 95 cm blade.
+      pose.left_wrist = onSword(-.09);
+      pose.right_wrist = onSword(.09);
+      const guard = xy(onSword(.15)), tip = xy(onSword(1.10));
+      weapon.push([...guard, ...tip].map(pack));
+    }
+    const row = JOINTS.flatMap(joint => xy(pose[joint]).map(pack));
+    if (!row.every(Number.isFinite)) throw new Error("Invalid joints in " + id);
     frames.push(row);
   }
-  return { source: clip.id, fps: FPS, moveMs: [Math.round(clip.move[0] - start), Math.round(clip.move[1] - start)], frames };
+  const moveMs = [onset, finish].map(t => Math.round((t - startFrame / fps) * 1000));
+  return { clip: { source: "main/" + id + "/tall_slim_male_master", fps, moveMs, frames }, weapon };
 }
 
-const out = { joints: JOINTS, note: "Generated by scripts/build-follow-references.mjs from test-fixtures/motion-poses.json.gz. Coordinates: torso lengths x1000 from the first frame's hip centre, image axes (y down).", clips: {} };
-for (const v of ["front", "side"]) for (const d of DRILLS) {
-  const clip = pick(d, v);
-  if (!clip) { console.warn(`no ${v} reference for ${d}`); continue; }
-  out.clips[`${v}:${d}`] = build(clip);
+const clips = {}, weapons = {};
+for (const drill of DRILLS) {
+  const file = new URL("../../test-data/mock-videos/" + drill + "/tall_slim_male_master.json", import.meta.url);
+  const source = JSON.parse(readFileSync(file, "utf8"));
+  for (const view of ["front", "side"]) {
+    const key = view + ":" + drill;
+    const { clip, weapon } = build(source, view, drill);
+    clips[key] = clip;
+    if (weapon.length) weapons[key] = weapon;
+  }
 }
-const json = JSON.stringify(out);
-if (process.argv.includes("--check")) {
-  if (readFileSync(OUT, "utf8") !== json) { console.error("referenceClips.json is stale: run node scripts/build-follow-references.mjs"); process.exit(1); }
-  console.log("follow-along references are up to date");
-} else {
-  writeFileSync(OUT, json);
-  console.log(`wrote ${OUT} (${(json.length / 1024).toFixed(0)} KB, ${Object.keys(out.clips).length} clips)`);
-  for (const [k, c] of Object.entries(out.clips)) console.log(k, c.source, c.frames.length, "frames");
+function emit(name, data) {
+  const file = new URL("../src/follow/" + name + ".json", import.meta.url);
+  const json = JSON.stringify(data);
+  if (process.argv.includes("--check")) {
+    if (readFileSync(file, "utf8") !== json) throw new Error(name + " is stale: run build-follow-references.mjs");
+  } else writeFileSync(file, json);
+  console.log(name + " verified");
 }
+emit("referenceClips", { joints: JOINTS, clips });
+emit("referenceWeapons", weapons);

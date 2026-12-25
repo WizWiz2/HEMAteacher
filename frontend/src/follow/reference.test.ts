@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { RepCounter } from "./repCounter";
+import { LiveSampleProcessor } from "../live/sampleProcessor";
 import data from "./referenceClips.json";
 import { CONTINUOUS_DRILLS } from "../drill/motionTraining";
 import { clipDurationMs, loopProgress, placePose, poseAt, referenceBounds, referenceKey, withReferenceWeapons, type ReferenceSet } from "./reference";
@@ -40,17 +42,57 @@ describe("follow-along reference skeletons", () => {
       const bounds = referenceBounds(armed, clip);
       for (let i = 0; i < clip.frames.length - 1; i++) {
         const pose = poseAt(armed, clip, i * 1000 / clip.fps);
-        if (!pose.left_wrist || !pose.right_wrist) continue;
+        expect(pose.left_wrist && pose.right_wrist, key).toBeDefined();
         expect(pose.sword_tip, key).toBeDefined();
         const dx = pose.sword_tip[0] - pose.sword_grip[0], dy = pose.sword_tip[1] - pose.sword_grip[1];
-        expect(pose.sword_grip[0] - dx * .1).toBeCloseTo((pose.left_wrist[0] + pose.right_wrist[0]) / 2);
-        expect(pose.sword_grip[1] - dy * .1).toBeCloseTo((pose.left_wrist[1] + pose.right_wrist[1]) / 2);
+        // Perspective changes the apparent grip length, but both hands
+        // must lie on the hilt with the right hand nearer the crossguard.
+        for (const hand of [pose.left_wrist, pose.right_wrist]) {
+          const x = hand[0] - pose.sword_grip[0], y = hand[1] - pose.sword_grip[1];
+          expect(Math.abs(x * dy - y * dx), key).toBeLessThan(.01);
+          expect(x * dx + y * dy, key).toBeLessThanOrEqual(.001);
+        }
+        const toGuard = (hand: number[]) => Math.hypot(hand[0] - pose.sword_grip[0], hand[1] - pose.sword_grip[1]);
+        expect(toGuard(pose.right_wrist)).toBeLessThanOrEqual(toGuard(pose.left_wrist) + .002);
         expect(pose.sword_tip[0]).toBeGreaterThanOrEqual(bounds.x0);
         expect(pose.sword_tip[0]).toBeLessThanOrEqual(bounds.x1);
         expect(pose.sword_tip[1]).toBeGreaterThanOrEqual(bounds.y0);
         expect(pose.sword_tip[1]).toBeLessThanOrEqual(bounds.y1);
         const mirrored = placePose(pose, [100, 80], 10, true);
         expect(mirrored.sword_tip[0]).toBeCloseTo(100 - pose.sword_tip[0] * 10);
+      }
+    }
+  });
+
+  it("closes every loop without dropped joints, camera cuts or a blade jump", () => {
+    for (const [key, c] of Object.entries(withReferenceWeapons(set).clips)) {
+      expect(c.frames[0], key).toEqual(c.frames.at(-1));
+      expect(c.frames.every(row => row.length === 2 * set.joints.length && row.every(Number.isFinite)), key).toBe(true);
+      if (c.weapon) expect(c.weapon[0], key).toEqual(c.weapon.at(-1));
+      for (let i = 1; i < c.frames.length; i++) {
+        expect(c.frames[i].every((x, j) => Math.abs(x! - c.frames[i - 1][j]!) < 350), key).toBe(true);
+      }
+    }
+  });
+
+  it("shows the same strike and counts one rep per loop in each camera view", () => {
+    const refs = withReferenceWeapons(set);
+    for (const drill of CONTINUOUS_DRILLS.filter(d => d.endsWith("hau"))) {
+      const front = refs.clips["front:" + drill], side = refs.clips["side:" + drill];
+      expect(front.source).toBe(side.source);
+      expect(front.moveMs).toEqual(side.moveMs);
+      expect(clipDurationMs(front)).toEqual(clipDurationMs(side));
+      for (const view of ["front", "side"] as const) {
+        const c = refs.clips[referenceKey(view, drill)];
+        const counter = new RepCounter(drill, view), processor = new LiveSampleProcessor();
+        for (let i = 0; i < 2 * (c.frames.length - 1); i++) {
+          const timeMs = i * 1000 / c.fps;
+          const landmarks = Object.fromEntries(Object.entries(poseAt(refs, c, timeMs)).map(([name, [x, y]]) =>
+            [name, {x: .5 + x * .1, y: .45 + y * .1 * 1280 / 720, z: 0, visibility: 1}]));
+          const sample = processor.process({timestampMs: timeMs, width: 1280, height: 720, landmarks}, "right", "full_body", view);
+          counter.push({timeMs, features: sample.motionUsable ? sample.features : null});
+        }
+        expect(counter.reps, view + ":" + drill).toHaveLength(2);
       }
     }
   });

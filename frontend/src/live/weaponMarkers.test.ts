@@ -28,3 +28,12 @@ describe("weapon marker detector", () => {
     expect(detectWeaponMarkerPixels(data,width,height,{minPixels:3}).detected).toBe(false);
   });
 });
+
+it("corrects for the frame aspect ratio when measuring a marked diagonal", () => {
+  const width = 100, height = 50, data = image(width, height);
+  paint(data, width, 10, 30, 20, 40, 0, 230, 240);
+  paint(data, width, 30, 10, 40, 20, 255, 30, 190);
+  const markers = detectWeaponMarkerPixels(data, width, height);
+  expect(markers.aspectRatio).toBe(2);
+  expect(markers.angleDeg).toBeCloseTo(45);
+});

@@ -39,3 +39,11 @@ describe("camera framing", () => {
     expect(assessFraming(frame, "full_body", true).ready).toBe(false);
   });
 });
+
+it("allows a pose hold at 10 fps and cancels it as soon as the feet disappear", async () => {
+  const {LiveSampleProcessor} = await import("./sampleProcessor");
+  const processor = new LiveSampleProcessor();
+  const feed = (timestampMs: number, feet = true) =>
+    processor.process({...pose(feet), timestampMs}, "right", "full_body", "side", 80).enough;
+  expect([feed(0), feed(100), feed(200), feed(300, false), feed(1000)]).toEqual([false, false, true, false, false]);
+});

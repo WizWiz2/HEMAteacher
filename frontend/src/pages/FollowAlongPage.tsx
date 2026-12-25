@@ -7,8 +7,8 @@ import { DRILL_NAMES, type MotionView } from "../drill/continuousMotion";
 import { useLivePose, type LiveSample } from "../live/useLivePose";
 import type { RawPose } from "../live/landmarks";
 import type { Facing } from "../live/normalize";
-import { RepCounter, summarize, type CounterPhase, type FollowRep, type FollowSummary } from "../follow/repCounter";
-import { REFERENCE_STYLE, drawSkeleton, loadReferences, loopProgress, placePose, poseAt, referenceBounds, referenceKey, type ReferenceClip, type ReferenceSet } from "../follow/reference";
+import { RepCounter, isStrike, summarize, type CounterPhase, type FollowRep, type FollowSummary } from "../follow/repCounter";
+import { PANEL_STYLE, REFERENCE_STYLE, drawSkeleton, loadReferences, loopProgress, placePose, poseAt, referenceBounds, referenceKey, type ReferenceClip, type ReferenceSet } from "../follow/reference";
 import { bodyAnchor, containBox, followAnchor, placeGhost, type GhostAnchor } from "../follow/ghostAlign";
 import "../follow/follow.css";
 
@@ -55,7 +55,7 @@ export function FollowAlongPage() {
   const audio = useRef<AudioContext | null>(null);
   const refCanvas = useRef<HTMLCanvasElement>(null);
   const ghostCanvas = useRef<HTMLCanvasElement>(null);
-  const startedAt = useRef(performance.now());
+  const clock = useRef({ at: performance.now(), position: 0 });
   const anchor = useRef<GhostAnchor | null>(null);
   const settings = useRef({drill, view, tempo, ghost, facing, sound});
   settings.current = {drill, view, tempo, ghost, facing, sound};
@@ -63,10 +63,10 @@ export function FollowAlongPage() {
   useEffect(() => {void loadReferences().then(setRefs);}, []);
   useEffect(() => {
     counter.current = new RepCounter(drill, view);
-    startedAt.current = performance.now();
+    clock.current = { at: performance.now(), position: 0 };
     setReps([]); setSummary(null); setPhase("waiting");
     setSession(s => (s === "running" ? "running" : "idle"));
-  }, [drill, view]);
+  }, [drill, view, facing]);
 
   const clip: ReferenceClip | null = refs?.clips[referenceKey(view, drill)] ?? null;
   // Fit the whole loop (steps travel) into the reference panel.
@@ -97,15 +97,19 @@ export function FollowAlongPage() {
   const onSample = useCallback((sample: LiveSample) => {
     lastRaw.current = sample.raw;
     const now = performance.now();
-    lastFraming.current = {f: sample.framing, at: now};
+    const handsMissing = isStrike(settings.current.drill) && !Number.isFinite(sample.features?.action_hand_y);
+    lastFraming.current = { f: handsMissing && sample.framing.ready
+      ? { ...sample.framing, ready: false, missing: ["wrists"], message: "НЕ ВИЖУ КИСТИ · покажи руки в кадре" }
+      : sample.framing, at: now };
     sampleTimes.current.push(now);
     while (sampleTimes.current.length && sampleTimes.current[0] < now - 2000) sampleTimes.current.shift();
-    const f = sample.motionFraming ?? sample.framing;
+    const f = handsMissing ? lastFraming.current.f : sample.motionFraming ?? sample.framing;
     setFraming(prev => (prev === f.message ? prev : f.message));
     const usable = sample.motionUsable ?? sample.usable;
+    if (sessionRef.current !== "running") return;
     const rep = counter.current.push({timeMs: sample.timeMs, features: usable ? sample.features : null});
     setPhase(prev => (prev === counter.current.phase ? prev : counter.current.phase));
-    if (rep && sessionRef.current === "running") {
+    if (rep) {
       setReps([...counter.current.reps]);
       setFlash(n => n + 1);
       beep();
@@ -135,8 +139,11 @@ export function FollowAlongPage() {
       id = requestAnimationFrame(frame);
       if (!refs || !clip) return;
       const s = settings.current;
-      const elapsed = performance.now() - startedAt.current;
-      const pose = poseAt(refs, clip, elapsed, s.tempo);
+      const now = performance.now();
+      clock.current.position += (now - clock.current.at) * s.tempo;
+      clock.current.at = now;
+      const elapsed = clock.current.position;
+      const pose = poseAt(refs, clip, elapsed);
       const flip = s.view === "side" && s.facing === "left";
       const rc = refCanvas.current;
       if (rc && bounds) {
@@ -146,8 +153,8 @@ export function FollowAlongPage() {
           const scale = Math.min(w / ((bounds.x1 - bounds.x0) * 1.25), h / ((bounds.y1 - bounds.y0) * 1.15));
           const cx = w / 2 - (flip ? -1 : 1) * (bounds.x0 + bounds.x1) / 2 * scale, cy = h / 2 - (bounds.y0 + bounds.y1) / 2 * scale;
           drawFloor(ctx.ctx, w, cy + bounds.y1 * scale);
-          drawSkeleton(ctx.ctx, placePose(pose, [cx, cy], scale, flip), REFERENCE_STYLE);
-          const p = loopProgress(clip, elapsed, s.tempo);
+          drawSkeleton(ctx.ctx, placePose(pose, [cx, cy], scale, flip), PANEL_STYLE);
+          const p = loopProgress(clip, elapsed);
           ctx.ctx.fillStyle = "rgba(143, 37, 29, .85)";
           ctx.ctx.fillRect(0, h - 5, w * p, 5);
         }
@@ -171,7 +178,8 @@ export function FollowAlongPage() {
   function startSession() {
     if (sound) {audio.current ??= new AudioContext(); void audio.current.resume();}
     counter.current.reset();
-    setReps([]); setSummary(null); setSession("running");
+    clock.current = { at: performance.now(), position: 0 };
+    setReps([]); setSummary(null); setPhase("waiting"); setSession("running");
   }
   function finishSession() {
     setSummary(summarize(reps));
@@ -187,9 +195,10 @@ export function FollowAlongPage() {
   const status = session === "done" ? "Подход завершён"
     : !live.live ? "Включи камеру и встань в полный рост"
     : live.phase !== "ready" ? "Загружаю распознавание…"
+    : session === "idle" ? "Проверь кадр и нажми «Начать подход»"
     : phase === "waiting" ? (STRIKES.includes(drill) ? "Встань в стойку и замри на секунду" : "Встань в стойку и замри")
     : phase === "moving" ? "Движение…"
-    : session === "running" ? "Повторяй за эталоном" : "Готов. Нажми «Начать подход»";
+    : "Повторяй за эталоном";
   const drillName = (id: string) => capital(DRILL_NAMES[id] ?? id);
 
   return <main className="stack follow-page">
@@ -211,7 +220,7 @@ export function FollowAlongPage() {
       <figure className="manuscript-panel follow-reference">
         <div className="follow-pane-top"><span className="rubric">Эталон · {drillName(drill)}</span><span className="badge">{TEMPOS.find(t => t.value === tempo)?.label}</span></div>
         <div className="follow-reference-viewport"><canvas ref={refCanvas} className={`follow-reference-canvas ${mirrored ? "follow-mirrored" : ""}`} aria-label={`Анимация эталона: ${drillName(drill)}`} role="img" /></div>
-        <figcaption>{refs ? clip ? `Петля: стойка → движение → возврат${clip.weapon && view === "front" ? " · клинок схематично" : ""}` : "Для этого вида нет эталона" : "Загружаю эталон…"}</figcaption>
+        <figcaption>{refs ? clip ? `Петля: стойка → движение → возврат${clip.weapon ? " · клинок показан схематично" : ""}` : "Для этого вида нет эталона" : "Загружаю эталон…"}</figcaption>
       </figure>
       <div className="manuscript-panel follow-camera">
         <div className="follow-pane-top"><span className="rubric">Твоя камера</span><span className="badge">{live.phase === "ready" ? "Камера работает" : "Ожидает запуска"}</span></div>

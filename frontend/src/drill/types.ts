@@ -80,6 +80,7 @@ export interface WeaponPoint {
 }
 
 export interface WeaponMarkers {
+  aspectRatio?: number;
   detected: boolean;
   grip?: WeaponPoint;
   tip?: WeaponPoint;
@@ -97,6 +98,8 @@ export interface WeaponMatch {
 export type DrillState = "calibrating" | "ready" | "running" | "completed" | "failed";
 
 export interface DrillRuntime {
+  lastPoseMs?: number;
+  previousHands?: [number, number];
   motion?: import("./continuousMotion").MotionAttempt;
   state: DrillState;
   checkpointIndex: number;

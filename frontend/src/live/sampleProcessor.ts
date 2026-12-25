@@ -16,6 +16,7 @@ export class LiveSampleProcessor {
     const size = this.scale.push(torsoPixels(raw));
     const normalized = size ? normalizePose(raw, facing, size, .42, cameraView) : null;
     const features = normalized ? liveFeatures(normalized.landmarks) : null;
+    if (features && size) features.torso_px = size;
     if (features && size && cameraView === "front") {
       // Front camera: walking toward the camera makes the body larger in the image. root_x is the fore/aft proxy
       // FRONT_APPROACH * ln(current torso length in pixels) (only its change during an attempt is used).
@@ -24,10 +25,14 @@ export class LiveSampleProcessor {
     } else if (features && size && raw.landmarks.left_hip?.visibility >= .42 && raw.landmarks.right_hip?.visibility >= .42)
       features.root_x = (raw.landmarks.left_hip.x + raw.landmarks.right_hip.x) * .5 * raw.width / size * (facing === "right" ? 1 : -1);
     this.history = trimHistory([...this.history, {timeMs: raw.timestampMs, features}], raw.timestampMs);
-    const smoothed = smoothFeatures(this.history, raw.timestampMs, smoothingMs, 3, trackingMode);
+    // At 10–15 fps a fixed 80 ms window never contains three samples.
+    // Allow the last three frames but never bridge a tracking interruption.
+    const span = raw.timestampMs - (this.history.at(-3)?.timeMs ?? raw.timestampMs);
+    const windowMs = Math.max(smoothingMs, Math.min(250, span));
+    const smoothed = smoothFeatures(this.history, raw.timestampMs, windowMs, 3, trackingMode);
     const framing = assessFraming(raw, trackingMode);
     const motionFraming = assessFraming(raw, trackingMode, true);
     return {cameraView, timeMs: raw.timestampMs, raw, normalized, features, smoothed: smoothed.features,
-      enough: smoothed.enough, usable: poseUsable(features, trackingMode) && framing.ready, motionUsable: poseUsable(features, trackingMode) && motionFraming.ready, framing, motionFraming, weapon: null};
+      enough: smoothed.enough && framing.ready && poseUsable(features, trackingMode), usable: poseUsable(features, trackingMode) && framing.ready, motionUsable: poseUsable(features, trackingMode) && motionFraming.ready, framing, motionFraming, weapon: null};
   }
 }

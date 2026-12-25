@@ -58,8 +58,10 @@ export function detectWeaponMarkerPixels(
     : undefined;
 
   if (!grip || !tip) return { detected: false, grip, tip };
-  const angleDeg = Math.atan2(-(tip.y - grip.y), tip.x - grip.x) * 180 / Math.PI;
-  return { detected: true, grip, tip, angleDeg };
+  const dx = (tip.x - grip.x) * width, dy = (tip.y - grip.y) * height;
+  if (Math.hypot(dx, dy) < 2) return { detected: false, grip, tip };
+  const angleDeg = Math.atan2(-dy, dx) * 180 / Math.PI;
+  return { detected: true, grip, tip, angleDeg, aspectRatio: width / height };
 }
 
 function inHue(hue: number, range: [number, number]): boolean {

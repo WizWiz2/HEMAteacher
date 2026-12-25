@@ -38,11 +38,9 @@ export function poseAt(set: ReferenceSet, clip: ReferenceClip, elapsedMs: number
   });
   const wa = clip.weapon?.[i], wb = clip.weapon?.[Math.min(clip.frames.length - 1, i + 1)];
   if (wa && pose.left_wrist && pose.right_wrist) {
-    const dx = (wa[0] + ((wb?.[0] ?? wa[0]) - wa[0]) * r) / 1000;
-    const dy = (wa[1] + ((wb?.[1] ?? wa[1]) - wa[1]) * r) / 1000;
-    const hands: Point = [(pose.left_wrist[0] + pose.right_wrist[0]) / 2, (pose.left_wrist[1] + pose.right_wrist[1]) / 2];
-    pose.sword_grip = [hands[0] + dx * .1, hands[1] + dy * .1];
-    pose.sword_tip = [pose.sword_grip[0] + dx, pose.sword_grip[1] + dy];
+    const at = (k: number) => (wa[k] + ((wb?.[k] ?? wa[k]) - wa[k]) * r) / 1000;
+    pose.sword_grip = [at(0), at(1)];
+    pose.sword_tip = [at(2), at(3)];
   }
   return pose;
 }
@@ -80,36 +78,49 @@ export function placePose(pose: ReferencePose, origin: Point, scale: number, fli
   return out;
 }
 
-export interface GhostStyle { glow: string; line: string; width: number; joints: string }
+export interface GhostStyle { blade?: string; glow: string; line: string; width: number; joints: string }
+export const PANEL_STYLE: GhostStyle = { glow: "rgba(74, 40, 15, 0.14)", line: "#412e24", width: 3.5, joints: "#835124", blade: "#a01f1d" };
 export const REFERENCE_STYLE: GhostStyle = { glow: "rgba(177, 104, 255, 0.9)", line: "rgba(255, 222, 128, 0.98)", width: 3, joints: "rgba(255, 225, 136, 0.96)" };
 
 export function drawSkeleton(ctx: CanvasRenderingContext2D, points: Record<string, Point>, style: GhostStyle) {
   ctx.save();
   ctx.lineCap = "round"; ctx.lineJoin = "round";
-  ctx.shadowColor = style.glow; ctx.shadowBlur = 14;
-  ctx.strokeStyle = style.glow.replace(/[\d.]+\)$/, "0.55)"); ctx.lineWidth = style.width * 2.8;
+  const ls = points.left_shoulder, rs = points.right_shoulder, lh = points.left_hip, rh = points.right_hip;
+  const torso = ls && rs && lh && rh ? Math.hypot(ls[0] + rs[0] - lh[0] - rh[0], ls[1] + rs[1] - lh[1] - rh[1]) / 2 : 0;
+  const head = points.head ?? points.nose;
+  if (head && torso) {
+    ctx.strokeStyle = style.line; ctx.lineWidth = style.width;
+    ctx.beginPath();
+    ctx.moveTo((ls[0] + rs[0]) / 2, (ls[1] + rs[1]) / 2);
+    ctx.lineTo(head[0], head[1] + torso * .19);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(head[0], head[1], torso * .215, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.shadowColor = style.glow; ctx.shadowBlur = style.blade ? 0 : 10;
+  ctx.strokeStyle = style.glow; ctx.lineWidth = style.width * 2;
+  stroke(ctx, points);
+  ctx.strokeStyle = style.line; ctx.lineWidth = style.width;
   stroke(ctx, points);
   const grip = points.sword_grip, tip = points.sword_tip;
   if (grip && tip) {
     const dx = tip[0] - grip[0], dy = tip[1] - grip[1], length = Math.hypot(dx, dy);
-    const cross = Math.max(style.width * 2, length * .085);
-    const nx = length > 0 ? -dy / length * cross : cross, ny = length > 0 ? dx / length * cross : 0;
-    ctx.shadowBlur = 3; ctx.strokeStyle = style.line; ctx.lineWidth = style.width * 1.5;
-    ctx.beginPath(); ctx.moveTo(grip[0] - dx * .22, grip[1] - dy * .22); ctx.lineTo(tip[0], tip[1]);
+    const cross = Math.max(style.width * 2, torso * .21);
+    // When the point faces the camera, show the end of the blade and keep
+    // the crossguard visible instead of drawing a zero-length sword.
+    const edgeOn = length < torso * .14;
+    const nx = edgeOn ? cross : -dy / length * cross, ny = edgeOn ? 0 : dx / length * cross;
+    ctx.strokeStyle = style.blade ?? style.line; ctx.lineWidth = style.width * 1.2;
+    const rear = points.left_wrist;
+    ctx.beginPath(); ctx.moveTo(rear[0] + (rear[0] - grip[0]) * .25, rear[1] + (rear[1] - grip[1]) * .25);
+    ctx.lineTo(grip[0], grip[1]); ctx.lineTo(tip[0], tip[1]);
     ctx.moveTo(grip[0] - nx, grip[1] - ny); ctx.lineTo(grip[0] + nx, grip[1] + ny); ctx.stroke();
+    ctx.fillStyle = style.blade ?? style.line;
+    ctx.beginPath(); ctx.arc(tip[0], tip[1], style.width * 1.25, 0, Math.PI * 2); ctx.fill();
   }
-  ctx.shadowBlur = 4; ctx.strokeStyle = style.line; ctx.lineWidth = style.width;
-  stroke(ctx, points);
   ctx.shadowBlur = 0; ctx.fillStyle = style.joints;
   for (const name of ["left_wrist", "right_wrist", "left_elbow", "right_elbow", "left_knee", "right_knee", "left_ankle", "right_ankle"]) {
     const p = points[name]; if (!p) continue;
     ctx.beginPath(); ctx.arc(p[0], p[1], style.width * 1.7, 0, Math.PI * 2); ctx.fill();
-  }
-  const nose = points.nose, ls = points.left_shoulder, rs = points.right_shoulder;
-  if (nose && ls && rs) {
-    const r = Math.hypot(ls[0] - rs[0], ls[1] - rs[1]) * 0.28 + style.width * 2;
-    ctx.strokeStyle = style.line; ctx.lineWidth = style.width;
-    ctx.beginPath(); ctx.arc(nose[0], nose[1], r, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
 }

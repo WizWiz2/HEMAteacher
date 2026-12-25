@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { loadDrills } from "../../test-fixtures/loadFixture.mjs";
+import { liveFeatures } from "../live/features";
+import { targetPoseFor } from "./posePresets";
+import { adaptDrillForCameraView } from "./cameraView";
 import { createDrillRuntime, stepDrill } from "./drillEngine";
 import type { Checkpoint, Drill } from "./types";
 
@@ -51,5 +55,34 @@ describe("drill state machine", () => {
     expect(runtime.state).toBe("ready");
     expect(runtime.checkpointIndex).toBe(0);
     expect(runtime.startedAt).toBeUndefined();
+  });
+});
+
+describe("strike pose mode", () => {
+  for (const view of ["side", "front"] as const) {
+    for (const base of loadDrills().filter(d => d.category === "meisterhau")) {
+      it(view + " " + base.id + " requires a new pose for every phase", () => {
+        const drill = adaptDrillForCameraView(base, view)!;
+        let runtime = stepDrill(createDrillRuntime(), drill, {type: "quality", ok: true});
+        let timeMs = 0;
+        for (const [i, cp] of drill.checkpoints.entries()) {
+          const features = liveFeatures(targetPoseFor(cp.targetPoseId)!.landmarks, 0);
+          for (let n = 0; n < 40; n++) {
+            timeMs += 50;
+            runtime = stepDrill(runtime, drill, {type: "sample", timeMs, cameraView: view, mode: "poses", features, enoughSamples: true});
+          }
+          const last = i === drill.checkpoints.length - 1;
+          expect(runtime.checkpointIndex, cp.id).toBe(last ? i : i + 1);
+          expect(runtime.state, cp.id).toBe(last ? "completed" : "running");
+        }
+      });
+    }
+  }
+  it("does not count a camera interruption as holding the target", () => {
+    const drill = drillWith(2);
+    let state = stepDrill(createDrillRuntime(), drill, {type: "quality", ok: true});
+    for (const timeMs of [0, 500, 500, 490]) state = stepDrill(state, drill, {...good, timeMs});
+    expect(state.checkpointIndex).toBe(0);
+    expect(state.validSince).toBe(500);
   });
 });

@@ -3,7 +3,7 @@ import modelData from './motionModel.json';
 import frontPatternsData from './motionPatterns.front.json';
 import frontModelData from './motionModel.front.json';
 import type { DrillRuntime } from './types';
-import { decide, type RecognitionModel, type TimedFeatures } from './motionRecognition';
+import { decide, prepareSequence, recognize, type RecognitionModel, type TimedFeatures } from './motionRecognition';
 
 interface Template { body: string; frames: number[][] }
 interface Pattern { features: string[]; minMs: number; maxMs: number; templates: Template[] }
@@ -120,8 +120,18 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   // (the foot nearer the camera is lower in the image; ankle y).
   const [ca,cb]=view==='front'?[2,3]:[0,1];
   const crossed=!id.startsWith('passing') || (attempt.baseline![ca]-attempt.baseline![cb])*(vector[ca]-vector[cb])<0 && Math.abs(vector[ca]-vector[cb])>.2;
+  // In profile a wide mid-step pause can look like a completed step to DTW.
+  // Check travel in the camera frame, not ankle x relative to the moving hip.
+  // Both feet move in these drills, including the small trailing adjustment.
+  const direction = id === 'advance' || id === 'passing-step-forward' ? 1 : -1;
+  // Undo the change of torso scale between frames before subtracting
+  // absolute positions. Otherwise a camera angle change alone moves the feet.
+  const start = samples[0];
+  const scaleRatio = (features?.torso_px ?? 1) / (start.features?.torso_px ?? 1);
+  const stepped = view !== 'side' || id.endsWith('hau') || [0, 1].every(i =>
+    direction * ((vector[4] + vector[i]) * scaleRatio - start.vector[4] - start.vector[i]) > .14);
   const awaitMove=attempt.awaitMove===true && speed<1;
-  const canFinish=!awaitMove && crossed && movingFrames>=4 && excursion>Math.max(.08,extent*.45);
+  const canFinish=!awaitMove && stepped && crossed && movingFrames>=4 && excursion>Math.max(.08,extent*.45);
   const settledSince=canFinish&&speed<.65?(attempt.settledSince??timeMs):undefined;
   const progressIndex=Math.max(runtime.checkpointIndex,excursion>extent*.6?Math.min(2,count-1):1);
   if(settledSince!==undefined && timeMs-settledSince>=200 && timeMs-startedAt>=pattern.minMs) {
@@ -129,7 +139,16 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     const segment=samples as TimedFeatures[];
     const decision=decide(id,segment,model,attempt.completeAt!==undefined?segment.filter(s=>s.timeMs<=attempt.completeAt!):segment);
     if(decision.kind==='accepted') {
-      const feedback=motionFeedback(id,samples,pattern);
+      // The frontal projection can make a return look like a new cut. Use
+      // the same trained templates and margin to check the opposite direction.
+      if (view === 'front' && id.endsWith('hau')) {
+        const reverse = [...segment].reverse().map(s => ({ timeMs: timeMs - s.timeMs, features: s.features }));
+        const seq = prepareSequence(reverse, model.pathScales, model.points);
+        const back = seq && recognize(seq, model, model.templates.filter(t => t.drill === id));
+        if (back && back.bestDistance * model.margin < decision.distance)
+          return fail('Похоже на возврат в стойку. Начни удар из исходного положения');
+      }
+      const feedback=motionFeedback(id,samples,pattern,view);
       if(decision.slow) feedback.unshift(`Движение распознано, но выполнено слишком медленно (примерно в ${decision.tempo.toFixed(1)} раза дольше образцов). Попробуй выполнить его слитно, без пауз.`);
       return {...runtime,state:'completed',checkpointIndex:count-1,finishedAt:timeMs,validSince:null,match:null,
         motion:{...attempt,phase:'passed',samples,last:sample,similarity:decision.similarity,tempo:decision.tempo,message:'Движение распознано',outcome:'recognized',feedback:feedback.slice(0,2)}};
@@ -150,19 +169,19 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
 }
 
 /** Observable differences, separate from recognition; no claims about blade/edge. */
-function motionFeedback(id: string, samples: MotionSample[], pattern: Pattern): string[] {
+function motionFeedback(id: string, samples: MotionSample[], pattern: Pattern, view: MotionView): string[] {
   const notes: string[] = [];
   const ranges=(frames:number[][])=>pattern.features.map((_,i)=>Math.max(...frames.map(v=>v[i]))-Math.min(...frames.map(v=>v[i])));
   const measured=ranges(samples.map(s=>s.vector));
   const expected=pattern.templates.map(t=>ranges(t.frames));
   const torso=samples.map(s=>s.features?.torso_angle).filter((v):v is number=>v!==undefined && Number.isFinite(v));
   const finishTorso=torso.slice(-8).sort((a,b)=>a-b);
-  if(torso.length>=samples.length*.8 && finishTorso.length>=4 && finishTorso[Math.floor(finishTorso.length/2)]>9)
+  if(view==='side' && torso.length>=samples.length*.8 && finishTorso.length>=4 && finishTorso[Math.floor(finishTorso.length/2)]>9)
     notes.push('К концу движения корпус заметно наклонён вперёд. Попробуй завершить следующую попытку с более вертикальным корпусом.');
   if(id.endsWith('hau')) {
     const reach=samples.at(-1)!.vector[0]-samples[0].vector[0];
     const target=Math.min(...pattern.templates.map(t=>t.frames.at(-1)![0]-t.frames[0][0]));
-    if(reach<target*.7) notes.push('Видимая кисть продвинулась вперёд меньше, чем в образцах. В следующей попытке попробуй довести вынос рук.');
+    if(view==='side' && reach<target*.7) notes.push('Видимая кисть продвинулась вперёд меньше, чем в образцах. В следующей попытке попробуй довести вынос рук.');
     if(Math.max(measured[2],measured[3])<Math.min(...expected.map(v=>Math.max(v[2],v[3])))*.7)
       notes.push('Перемещение стоп во время удара небольшое относительно образцов. Проверь, что выполняешь шаг вместе с ударом.');
     if(id==='zornhau' && measured[1]<Math.min(...expected.map(v=>v[1]))*.65) notes.push('Вертикальное движение видимой кисти небольшое. Повтори удар с более отчётливым движением сверху вниз.');

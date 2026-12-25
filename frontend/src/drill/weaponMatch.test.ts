@@ -29,3 +29,13 @@ describe("weapon angle matcher", () => {
     expect(result.passed).toBe(false);
   });
 });
+
+it("measures angles in pixels, including portrait and left-facing views", () => {
+  const diagonal = { landmarks: {}, sword: { grip: { x: 0, y: 0 }, tip: { x: 1, y: 1 } } };
+  for (const aspectRatio of [16 / 9, 9 / 16]) for (const facing of ["left", "right"] as const) {
+    const grip = { x: .5, y: .7, confidence: 1 };
+    const tip = { x: .5 + (facing === "right" ? .2 : -.2) / aspectRatio, y: .5, confidence: 1 };
+    expect(matchWeaponAngle({detected: true, grip, tip, aspectRatio}, diagonal, facing, 1).passed).toBe(true);
+    expect(matchWeaponAngle({detected: true, grip, tip: grip, aspectRatio}, pose, facing).available).toBe(false);
+  }
+});

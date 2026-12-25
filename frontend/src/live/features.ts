@@ -2,6 +2,7 @@ import { angleDegrees, xyDistance, type LandmarkMap, type Vec3 } from "./landmar
 import type { TrackingMode } from "../drill/types";
 
 export const LIVE_FEATURES = [
+  "torso_px",
   "root_x", "left_ankle_x", "left_ankle_y", "right_ankle_x", "right_ankle_y",
   "foot_distance", "pelvis_height", "left_knee_angle", "right_knee_angle",
   "torso_angle", "knee_over_foot_left", "knee_over_foot_right",
