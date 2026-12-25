@@ -63,3 +63,7 @@
 .follow-checks .adjust {color: #892d1c; font-weight: 700;}
 .follow-checks .unknown {color: #65533f;}
 .follow-compact {flex-basis: 100%; text-align: center;}
+.follow-art {display:flex; justify-content:center; flex-wrap:wrap; gap:6px; margin:3px 0 6px;}
+.follow-art button {min-height:40px; padding:6px 14px; font-size:.95rem;}
+.follow-pane-top {flex-wrap:wrap;}
+.follow-reference-viewport {background:var(--paper-light) url("/theme/parchment.webp") center / 700px; background-blend-mode:multiply; outline:1px solid #745b4077; outline-offset:-6px;}

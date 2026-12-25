@@ -34,12 +34,14 @@ export function TargetPose({
   cameraView = "side",
   cue,
   calibrating = false,
+  thumbnail = false,
 }: {
   checkpoint: Checkpoint;
   facing: Facing;
   cameraView?: CameraView;
   cue?: LiveCue | null;
   calibrating?: boolean;
+  thumbnail?: boolean;
 }) {
   const pose = checkpoint.targetPose ?? targetPoseFor(checkpoint.targetPoseId);
   const correction = cue && !cue.ok ? cue : null;
@@ -52,6 +54,7 @@ export function TargetPose({
       {pose ? (
         <EngravingPose
           pose={pose}
+          thumbnail={thumbnail}
           facing={facing}
           cameraView={cameraView}
           title={checkpoint.title}
@@ -76,6 +79,7 @@ export function TargetPose({
 
 function EngravingPose({
   pose,
+  thumbnail,
   facing,
   cameraView,
   title,
@@ -83,6 +87,7 @@ function EngravingPose({
   calibrating,
 }: {
   pose: TargetPoseData;
+  thumbnail: boolean;
   facing: Facing;
   cameraView: CameraView;
   title: string;
@@ -133,19 +138,21 @@ function EngravingPose({
   return (
     <svg
       className="target-pose-svg engraving"
-      viewBox="0 0 360 430"
+      viewBox={thumbnail ? "22 75 316 300" : "0 0 360 430"}
       role="img"
       aria-label={`${title}. ${cameraView === "front" ? "Вид спереди" : "Вид сбоку"}${cue ? `. ${cue.text}` : calibrating ? ". Повтори позу на рисунке" : ""}`}
     >
-      <rect width="360" height="430" rx="10" fill="#ead5a7" />
-      <rect x="9" y="9" width="342" height="412" fill="none" stroke="#6a3e22" strokeWidth="2" />
-      <rect x="15" y="15" width="330" height="400" fill="none" stroke="#9a6b3d" strokeWidth="1" />
-      <path d="M22 34 C70 15, 96 18, 126 30 M238 30 C274 16, 312 18, 338 34" fill="none" stroke="#7e1f1a" strokeWidth="2" opacity=".8" />
-      <text x="26" y="48" fill="#7e1f1a" fontFamily="Georgia, serif" fontSize="15" fontWeight="700">{title}</text>
-      <text x="26" y="67" fill="#6a3e22" fontFamily="Georgia, serif" fontSize="11">
-        FIGURA EXEMPLARIS · {cameraView === "front" ? "фронтальный ракурс" : "боковой ракурс"}
-      </text>
-      <line x1="28" y1="373" x2="332" y2="373" stroke="#6a3e22" strokeWidth="2" />
+      {!thumbnail && <>
+        <rect width="360" height="430" rx="10" fill="#ead5a7" />
+        <rect x="9" y="9" width="342" height="412" fill="none" stroke="#6a3e22" strokeWidth="2" />
+        <rect x="15" y="15" width="330" height="400" fill="none" stroke="#9a6b3d" strokeWidth="1" />
+        <path d="M22 34 C70 15, 96 18, 126 30 M238 30 C274 16, 312 18, 338 34" fill="none" stroke="#7e1f1a" strokeWidth="2" opacity=".8" />
+        <text x="26" y="48" fill="#7e1f1a" fontFamily="Georgia, serif" fontSize="15" fontWeight="700">{title}</text>
+        <text x="26" y="67" fill="#6a3e22" fontFamily="Georgia, serif" fontSize="11">
+          FIGURA EXEMPLARIS · {cameraView === "front" ? "фронтальный ракурс" : "боковой ракурс"}
+        </text>
+        <line x1="28" y1="373" x2="332" y2="373" stroke="#6a3e22" strokeWidth="2" />
+      </>}
 
       <g className="fitted-engraving" transform={`translate(${figureX} ${figureY}) scale(${figureScale})`}>
       <EngravingFigure joints={joints} view={cameraView} facing={facing} />
@@ -154,7 +161,7 @@ function EngravingPose({
         <SwordDiagram grip={swordGrip} tip={swordTip} handSpan={Math.hypot(joints.left_wrist[0] - joints.right_wrist[0], joints.left_wrist[1] - joints.right_wrist[1])} />
       )}
 
-      <g className="machine-overlay">
+      {!thumbnail && <g className="machine-overlay">
         {EDGES.map(([a, b]) => {
           const pa = point(a), pb = point(b);
           return pa && pb ? (
@@ -165,7 +172,7 @@ function EngravingPose({
           const p = point(name);
           return p ? <circle key={name} cx={p[0]} cy={p[1]} r="3.6" fill="#b8211b" stroke="#f0d9a7" strokeWidth="1.5" /> : null;
         })}
-      </g>
+      </g>}
 
       {focus.length > 0 && (
         <g className="target-focus" aria-hidden="true">
@@ -188,10 +195,12 @@ function EngravingPose({
       )}
 
       </g>
-      <text x="28" y="390" fill="#4c321d" fontFamily="Georgia, serif" fontSize="12">Красные метки — контрольные суставы.</text>
-      <text x="28" y="407" fill="#4c321d" fontFamily="Georgia, serif" fontSize="12">
-        {cameraView === "front" ? "Повтори положение рук и ног." : "Повтори положение рук и ног."}
-      </text>
+      {!thumbnail && <>
+        <text x="28" y="390" fill="#4c321d" fontFamily="Georgia, serif" fontSize="12">Красные метки — контрольные суставы.</text>
+        <text x="28" y="407" fill="#4c321d" fontFamily="Georgia, serif" fontSize="12">
+          Повтори положение рук и ног.
+        </text>
+      </>}
     </svg>
   );
 }

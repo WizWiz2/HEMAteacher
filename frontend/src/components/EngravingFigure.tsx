@@ -1,3 +1,4 @@
+import { CROPS, plateSource, type Part } from "./engravingPlates";
 import type { TargetPose } from "../drill/types";
 import type { CameraView, Facing } from "../live/normalize";
 import { retargetPose } from "../live/anatomy";
@@ -5,24 +6,15 @@ import { solveElbow } from "../drill/armGeometry";
 import { targetPoseFor } from "../drill/posePresets";
 
 type Point = [number, number];
-type Part = keyof typeof CROPS;
-const CROPS = {
-  front: [156, 27, 430, 648], side: [756, 36, 342, 648],
-  head: [720, 89, 275, 425], upperArm: [225, 713, 313, 327],
-  forearm: [815, 724, 226, 505], hand: [735, 710, 240, 183],
-  thigh: [41, 1008, 300, 457], calf: [441, 1021, 152, 435],
-  shoe: [669, 1237, 335, 166],
-} as const;
-
 // Cropping the original artwork in SVG keeps all parts on one cached texture.
 function Plate({ part, x, y, width, height }: {
   part: Part; x: number; y: number; width: number; height: number;
 }) {
   const [cx, cy, cw, ch] = CROPS[part];
-  const revised = ["front", "side", "upperArm", "forearm"].includes(part);
+  const revised = plateSource(part) === "engraving-torso-sleeves";
   return <svg x={x} y={y} width={width} height={height}
     viewBox={`${cx - 3} ${cy - 3} ${cw + 6} ${ch + 6}`} preserveAspectRatio="none" overflow="hidden">
-    <image href={`${import.meta.env.BASE_URL}theme/${revised ? "engraving-torso-sleeves" : "engraving-anatomy"}.png`}
+    <image href={`${import.meta.env.BASE_URL}theme/${plateSource(part)}.png`}
       width={revised ? 1254 : 1024} height={revised ? 1254 : 1536} />
   </svg>;
 }

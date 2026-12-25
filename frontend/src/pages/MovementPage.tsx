@@ -1,3 +1,4 @@
+import { Unavailable } from "../components/ReturnLink";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getMovement } from "../api";
@@ -58,13 +59,14 @@ export function MovementPage() {
     setReference(null);
   }
 
-  if (error && !movement) return <p className="error">{error}</p>;
+  if (error && !movement) return <Unavailable message={error} to="/analysis" />;
   if (!movement) return <p className="muted">Загружаю движение…</p>;
 
   return (
     <main className="stack">
       <div>
-        <span className="rubric">Browser-only reference</span>
+        <Link className="return-link" to="/analysis">← К разбору видео</Link>
+        <span className="rubric">Локальный эталон</span>
         <h1>{movement.name}</h1>
         <p>{movement.description}</p>
       </div>
@@ -75,7 +77,7 @@ export function MovementPage() {
         <>
           <ReferencePlayer src={referenceUrl} pose={reference.pose} />
           <p className="muted">
-            Эталон сохранён только в IndexedDB этого браузера · {new Date(reference.createdAt).toLocaleString()}.
+            Эталон сохранён только в этом браузере · {new Date(reference.createdAt).toLocaleString()}.
           </p>
           <div className="row">
             <label className="button ghost">

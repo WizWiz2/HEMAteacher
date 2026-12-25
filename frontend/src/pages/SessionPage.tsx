@@ -1,3 +1,4 @@
+import { Unavailable } from "../components/ReturnLink";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { deleteLocalSession, getLocalSession, getReference, type LocalReference, type LocalSession } from "../motion/storage";
@@ -39,15 +40,15 @@ export function SessionPage() {
     navigate("/analysis");
   }
 
-  if (error) return <p className="error">{error}</p>;
+  if (error) return <Unavailable message={error} to="/analysis" />;
   if (!session) return <p className="muted">Открываю локальную попытку…</p>;
 
   return (
     <main className="stack">
       <div>
-        <span className="rubric">Browser-only session</span>
+        <span className="rubric">Локальный анализ</span>
         <h1>Разбор попытки</h1>
-        <p className="muted">Результат, поза и видео хранятся только в IndexedDB этого браузера.</p>
+        <p className="muted">Результат, поза и видео хранятся только в этом браузере.</p>
       </div>
       <ResultView session={session} reference={reference} />
       <div className="row">

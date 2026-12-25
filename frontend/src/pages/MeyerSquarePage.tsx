@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { ReturnLink } from "../components/ReturnLink";
 import { LivePoseCanvas } from "../components/LivePoseCanvas";
 import { useLivePose, type LiveSample } from "../live/useLivePose";
 import { HandDirectionDetector, classifyDirection, distinctDirection, type DirectionCalibration, type MotionVector } from "../meyer/direction";
@@ -155,7 +155,7 @@ export function MeyerSquarePage() {
       <span className="rubric">Vier Blössen · четыре открытия</span>
       <h1>Крест Мейера</h1>
       <p>Бей в подсвеченный сектор. Стороны указаны так, как ты видишь квадрат перед собой.</p>
-      <Link to="/">← К упражнениям</Link>
+      <ReturnLink />
     </section>
     <div className="meyer-modes" aria-label="Режим тренировки">
       {MODES.map(item => <button key={item.id} type="button" disabled={!editable} aria-pressed={mode === item.id}

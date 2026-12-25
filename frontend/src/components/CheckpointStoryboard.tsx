@@ -21,8 +21,8 @@ export function CheckpointStoryboard({ drill, index, completed, facing, cameraVi
     <nav className="checkpoint-storyboard" aria-label="Порядок поз в упражнении">
       {drill.checkpoints.map((item, step) => <button key={item.id} type="button"
         className={`story-frame ${step === index && !completed ? "active" : step < index || completed ? "done" : ""}`}
-        aria-label={`Открыть шаг ${step + 1}: ${item.title}`} aria-haspopup="dialog" onClick={() => setOpen(step)}>
-        <TargetPose checkpoint={checkpoint(item)} facing={facing} cameraView={cameraView} calibrating={false} />
+        aria-current={step === index && !completed ? "step" : undefined} aria-label={`Открыть шаг ${step + 1}: ${item.title}`} aria-haspopup="dialog" onClick={() => setOpen(step)}>
+        <TargetPose thumbnail checkpoint={checkpoint(item)} facing={facing} cameraView={cameraView} calibrating={false} />
         <span className="story-caption"><b>{step + 1}</b> {item.title}</span>
       </button>)}
     </nav>

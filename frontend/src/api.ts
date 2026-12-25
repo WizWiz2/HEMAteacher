@@ -20,8 +20,13 @@ async function getJson<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+let catalog: Promise<Drill[]> | undefined;
 export function listDrills(): Promise<Drill[]> {
-  return getJson(`${CONTENT_BASE}/drills.json`);
+  catalog ??= getJson<Drill[]>(`${CONTENT_BASE}/drills.json`).catch(error => {
+    catalog = undefined;
+    throw error;
+  });
+  return catalog;
 }
 
 export async function getDrill(id: string): Promise<Drill> {

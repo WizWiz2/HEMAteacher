@@ -2,7 +2,7 @@ import { frameCheck, frameRate, type FrameCheckItem } from "../follow/frameCheck
 import { activePoseDelegate } from "../live/poseLandmarker";
 import type { FramingAssessment } from "../live/framing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { ReturnLink } from "../components/ReturnLink";
 import { DRILL_NAMES, type MotionView } from "../drill/continuousMotion";
 import { useLivePose, type LiveSample } from "../live/useLivePose";
 import type { RawPose } from "../live/landmarks";
@@ -10,10 +10,10 @@ import type { Facing } from "../live/normalize";
 import { RepCounter, isStrike, summarize, type CounterPhase, type FollowRep, type FollowSummary } from "../follow/repCounter";
 import { PANEL_STYLE, REFERENCE_STYLE, drawSkeleton, loadReferences, loopProgress, placePose, poseAt, referenceBounds, referenceKey, type ReferenceClip, type ReferenceSet } from "../follow/reference";
 import { bodyAnchor, containBox, followAnchor, placeGhost, type GhostAnchor } from "../follow/ghostAlign";
+import { drawMaster, loadAtlas, type Atlas } from "../follow/engravedMotion";
 import "../follow/follow.css";
 
-const STRIKES = ["zornhau", "zwerchhau", "schielhau", "scheitelhau", "krumphau"];
-const STEPS = ["advance", "retreat", "passing-step-forward", "passing-step-backward"];
+import { strikes, steps } from "../catalog";
 const TEMPOS = [{value: 0.5, label: "Медленно · ½"}, {value: 0.75, label: "Спокойно · ¾"}, {value: 1, label: "Как у эталона"}];
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const pluralRules = new Intl.PluralRules("ru");
@@ -34,6 +34,10 @@ export function FollowAlongPage() {
   const [view, setView] = useState<MotionView>("front");
   const [facing, setFacing] = useState<Facing>("right");
   const [tempo, setTempo] = useState(0.75);
+  const [illustrated, setIllustrated] = useState(true);
+  const [atlas, setAtlas] = useState<Atlas | null>(null);
+  const [artError, setArtError] = useState(false);
+  const [clipError, setClipError] = useState(false);
   const [ghost, setGhost] = useState(true);
   const [cameraExpanded, setCameraExpanded] = useState(false);
   const [sound, setSound] = useState(true);
@@ -60,7 +64,10 @@ export function FollowAlongPage() {
   const settings = useRef({drill, view, tempo, ghost, facing, sound});
   settings.current = {drill, view, tempo, ghost, facing, sound};
 
-  useEffect(() => {void loadReferences().then(setRefs);}, []);
+  useEffect(() => {
+    void loadReferences().then(setRefs).catch(() => setClipError(true));
+    void loadAtlas().then(setAtlas).catch(() => { setArtError(true); setIllustrated(false); });
+  }, []);
   useEffect(() => {
     counter.current = new RepCounter(drill, view);
     clock.current = { at: performance.now(), position: 0 };
@@ -153,7 +160,9 @@ export function FollowAlongPage() {
           const scale = Math.min(w / ((bounds.x1 - bounds.x0) * 1.25), h / ((bounds.y1 - bounds.y0) * 1.15));
           const cx = w / 2 - (flip ? -1 : 1) * (bounds.x0 + bounds.x1) / 2 * scale, cy = h / 2 - (bounds.y0 + bounds.y1) / 2 * scale;
           drawFloor(ctx.ctx, w, cy + bounds.y1 * scale);
-          drawSkeleton(ctx.ctx, placePose(pose, [cx, cy], scale, flip), PANEL_STYLE);
+          const points = placePose(pose, [cx, cy], scale, flip);
+          if (illustrated && atlas) drawMaster(ctx.ctx, atlas, points, s.view, flip);
+          else if (!illustrated) drawSkeleton(ctx.ctx, points, PANEL_STYLE);
           const p = loopProgress(clip, elapsed);
           ctx.ctx.fillStyle = "rgba(143, 37, 29, .85)";
           ctx.ctx.fillRect(0, h - 5, w * p, 5);
@@ -173,7 +182,7 @@ export function FollowAlongPage() {
     };
     id = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(id);
-  }, [refs, clip, bounds, live.videoRef]);
+  }, [refs, clip, bounds, live.videoRef, illustrated, atlas]);
 
   function startSession() {
     if (sound) {audio.current ??= new AudioContext(); void audio.current.resume();}
@@ -196,7 +205,7 @@ export function FollowAlongPage() {
     : !live.live ? "Включи камеру и встань в полный рост"
     : live.phase !== "ready" ? "Загружаю распознавание…"
     : session === "idle" ? "Проверь кадр и нажми «Начать подход»"
-    : phase === "waiting" ? (STRIKES.includes(drill) ? "Встань в стойку и замри на секунду" : "Встань в стойку и замри")
+    : phase === "waiting" ? (strikes.includes(drill) ? "Встань в стойку и замри на секунду" : "Встань в стойку и замри")
     : phase === "moving" ? "Движение…"
     : "Повторяй за эталоном";
   const drillName = (id: string) => capital(DRILL_NAMES[id] ?? id);
@@ -205,22 +214,29 @@ export function FollowAlongPage() {
     <section className="manuscript-panel follow-heading">
       <span className="rubric">Nachmachen · за мастером</span>
       <h1>Повторяй за эталоном</h1>
-      <p>Слева движение мастера по кругу, справа ты. Приложение считает повторы и показывает, насколько траектория рук и ног близка к эталону.</p>
-      <Link to="/">← К упражнениям</Link>
+      <p>Выбери движение и повторяй его в заданном темпе. После каждого удара камера покажет, что получилось и что поправить.</p>
+      <ReturnLink />
     </section>
 
     <section className="follow-picker" aria-label="Упражнение">
       <div><span className="control-label">Удары</span>
-        <div className="follow-drills">{STRIKES.map(id => <button key={id} type="button" aria-pressed={drill === id} className={drill === id ? "active" : "ghost"} onClick={() => setDrill(id)}>{drillName(id)}</button>)}</div></div>
+        <div className="follow-drills">{strikes.map(id => <button key={id} type="button" aria-pressed={drill === id} className={drill === id ? "active" : "ghost"} onClick={() => setDrill(id)}>{drillName(id)}</button>)}</div></div>
       <div><span className="control-label">Шаги</span>
-        <div className="follow-drills">{STEPS.map(id => <button key={id} type="button" aria-pressed={drill === id} className={drill === id ? "active" : "ghost"} onClick={() => setDrill(id)}>{drillName(id)}</button>)}</div></div>
+        <div className="follow-drills">{steps.map(id => <button key={id} type="button" aria-pressed={drill === id} className={drill === id ? "active" : "ghost"} onClick={() => setDrill(id)}>{drillName(id)}</button>)}</div></div>
     </section>
 
     <section className="follow-stage">
       <figure className="manuscript-panel follow-reference">
         <div className="follow-pane-top"><span className="rubric">Эталон · {drillName(drill)}</span><span className="badge">{TEMPOS.find(t => t.value === tempo)?.label}</span></div>
         <div className="follow-reference-viewport"><canvas ref={refCanvas} className={`follow-reference-canvas ${mirrored ? "follow-mirrored" : ""}`} aria-label={`Анимация эталона: ${drillName(drill)}`} role="img" /></div>
-        <figcaption>{refs ? clip ? `Петля: стойка → движение → возврат${clip.weapon ? " · клинок показан схематично" : ""}` : "Для этого вида нет эталона" : "Загружаю эталон…"}</figcaption>
+        <figcaption>
+          <div className="follow-art" role="group" aria-label="Вид эталона">
+            <button type="button" className={illustrated ? "active" : "ghost"} disabled={artError} aria-pressed={illustrated} onClick={() => setIllustrated(true)}>Гравюра</button>
+            <button type="button" className={!illustrated ? "active" : "ghost"} aria-pressed={!illustrated} onClick={() => setIllustrated(false)}>Схема</button>
+          </div>
+          {clipError ? "Не удалось загрузить эталон. Обнови страницу." : artError ? "Гравюра недоступна, включена схема." :
+            !refs || (illustrated && !atlas) ? "Загружаю эталон…" : clip ? "Стойка → движение → возврат" : "Для этого вида нет эталона"}
+        </figcaption>
       </figure>
       <div className="manuscript-panel follow-camera">
         <div className="follow-pane-top"><span className="rubric">Твоя камера</span><span className="badge">{live.phase === "ready" ? "Камера работает" : "Ожидает запуска"}</span></div>

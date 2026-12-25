@@ -1,5 +1,6 @@
+import { Unavailable } from "../components/ReturnLink";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { getMovement } from "../api";
 import { analyzeInWorker } from "../motion/analysisClient";
 import { getReference, saveSession } from "../motion/storage";
@@ -111,17 +112,19 @@ export function RecordPage() {
     }
   }
 
+  if (!movement) return error ? <Unavailable message={error} to="/analysis" /> : <p role="status">Открываю движение…</p>;
   return (
     <main className="stack">
       <div>
+        <Link className="return-link" to={`/movements/${movement.id}`}>← К эталону</Link>
         <span className="rubric">Локальная обработка</span>
-        <h1>{movement?movement.name:"Запись"}</h1>
-        <p className="lede">Ролик остаётся в браузере: MediaPipe, нормализация, DTW и comparison выполняются на этом устройстве.</p>
+        <h1>{movement.name}</h1>
+        <p className="lede">Сравнение с эталоном выполняется в этом браузере. Ролик остаётся на устройстве.</p>
       </div>
       <ul className="checklist">
         <li>В кадре весь человек, от головы до обеих стоп.</li>
         <li>Камера неподвижна и стоит сбоку.</li>
-        <li>Одна попытка на ролик; оптимально 2–10 секунд.</li>
+        <li>Одна попытка на ролик, оптимально 2–10 секунд.</li>
       </ul>
       {error&&<p className="error">{error}</p>}
 

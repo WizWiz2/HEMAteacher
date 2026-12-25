@@ -1,6 +1,8 @@
 import { motionPatternFor } from "../drill/continuousMotion";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { drillDescription } from "../catalog";
+import { ReturnLink, Unavailable } from "../components/ReturnLink";
+import { useParams } from "react-router-dom";
 import { getDrill } from "../api";
 import { CheckpointStoryboard } from "../components/CheckpointStoryboard";
 import { LiveFeedback } from "../components/LiveFeedback";
@@ -226,7 +228,7 @@ export function DrillPage() {
           : null;
   useCoachVoice(spokenText, voiceEnabled);
 
-  if (error) return <p className="error">{error}</p>;
+  if (error) return <Unavailable message={error} />;
   const elapsed = runtime.startedAt == null ? 0 : (runtime.finishedAt ?? now) - runtime.startedAt;
   const total = drill?.checkpoints.length ?? 0;
 
@@ -237,9 +239,10 @@ export function DrillPage() {
         <>
           <section className="drill-heading manuscript-panel">
             <div>
+              <ReturnLink group={drill.category} />
               <span className="rubric">{categoryTitle(drill.category)}</span>
               <h1 className={drill.category === "meisterhau" ? "latin-drill-title" : undefined}>{drill.name}</h1>
-              <p>{drill.description}</p>
+              <p>{drillDescription(drill)}</p>
             </div>
             <div className="checkpoint-counter">
               <strong>{runtime.state === "completed" ? total : runtime.checkpointIndex + 1}</strong>
@@ -258,7 +261,7 @@ export function DrillPage() {
           {drill && motionPatternFor(drill.id) && <div className="training-controls">
             <button type="button" className={trainingMode === "motion" ? "active" : "ghost"} onClick={() => {setTrainingMode("motion");retry();}}>Движение целиком</button>
             <button type="button" className={trainingMode === "poses" ? "active" : "ghost"} onClick={() => {setTrainingMode("poses");retry();}}>Разбор поз</button>
-            <span>{continuous ? "Приготовься → выполни движение → результат. Не замирай на промежуточных картинках." : "Удерживай каждую позу отдельно."}</span>
+            <span>{continuous ? "Выполни движение слитно, без пауз между фазами." : "Удерживай каждую позу отдельно."}</span>
           </div>}
           <div className="training-controls">
             <div className="control-group">
@@ -308,7 +311,7 @@ export function DrillPage() {
           </div>
 
           {drill.unvalidated && (
-            <p className="callout compact">Черновой учебный материал: checkpoint'ы и допуски ещё должен проверить тренер.</p>
+            <p className="callout compact">Тренер пока не проверил контрольные позы и допустимые отклонения. Используй подсказки как ориентир.</p>
           )}
 
           {weaponMarkersEnabled && drill.weaponTracking === "optional" && cameraView === "side" && (
@@ -410,7 +413,7 @@ export function DrillPage() {
 
           {runtime.state === "completed" && <DrillResultPage elapsedMs={elapsed} onRetry={retry} continuous={continuous} feedback={runtime.motion?.feedback} />}
           {runtime.state === "failed" && <div className="result-banner"><h2>{runtime.motion?.outcome === "tracking_lost" ? "Не удалось отследить движение" : "Попытка не распознана"}</h2><p>{runtime.motion?.message}</p><p>Новая попытка через 3 секунды</p><button type="button" onClick={retry}>Повторить сейчас</button></div>}
-          <Link className="muted back-link" to="/">← К упражнениям</Link>
+
         </>
       )}
     </main>

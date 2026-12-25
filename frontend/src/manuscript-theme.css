@@ -324,3 +324,100 @@ button.ghost.active:hover:not(:disabled) { background: var(--rubric-dark); color
 @media (prefers-reduced-motion: reduce) {
   .target-guiding .target-focus circle, .target-guiding .target-direction { animation: none; }
 }
+
+/* The menu and the contents page share one exercise catalogue. */
+.nav-menu summary {display:flex; align-items:center; gap:10px;}
+.nav-menu summary::after {content:""; width:7px; height:7px; border-right:2px solid; border-bottom:2px solid; transform:translateY(-2px) rotate(45deg);}
+.nav-menu[open] summary::after {transform:translateY(2px) rotate(225deg);}
+.nav-menu nav {width:min(720px, calc(100vw - 44px)); padding:16px; max-height:calc(100dvh - 120px); overflow:auto; overscroll-behavior:contain; background-blend-mode:multiply;}
+.nav-menu nav a {display:flex; align-items:center; min-height:44px; padding:9px 10px; line-height:1.25; border:0;}
+.nav-menu nav a[aria-current] {background:var(--rubric-dark); color:var(--paper-light);}
+.nav-primary, .nav-groups {display:grid; gap:12px;}
+.nav-primary {grid-template-columns:auto 1fr auto; font-weight:bold; border-bottom:3px double var(--line); padding-bottom:12px;}
+.nav-primary a {justify-content:center;}
+.nav-groups {grid-template-columns:1.1fr 1fr .9fr;}
+.nav-groups h2 {margin:14px 10px 6px; font-size:1.48rem; color:var(--rubric-dark);}
+.return-link {display:inline-block; margin:0 14px 4px 0; font-weight:bold; font-size:.94rem;}
+.unavailable {padding:32px;}
+.unavailable p {margin:0;}
+a:focus-visible, summary:focus-visible, button:focus-visible {outline:3px solid var(--rubric-dark); outline-offset:3px;}
+.home-manuscript {max-width:1240px; margin:auto; grid-template-columns:minmax(0,1fr);}
+.index-intro {display:grid; grid-template-columns:1fr 46%; align-items:center; gap:16px; padding:28px clamp(26px,4vw,64px);}
+.index-intro img {display:block; width:100%; height:auto; mix-blend-mode:multiply;}
+.index-intro h1 {font-size:clamp(2.7rem,5vw,4.7rem); margin:2px 0 10px;}
+.index-intro h1::first-letter {color:var(--rubric);}
+.index-intro p {margin:0 0 14px; max-width:31em;}
+.index-modes {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px;}
+.card.index-mode {display:grid; grid-template-columns:clamp(56px,6.5vw,90px) minmax(0,1fr); align-items:start; gap:clamp(14px,2vw,26px); padding:24px;}
+.mode-mark {width:100%; color:var(--ink); align-self:center;}
+.index-mode h2 {margin:5px 0; font-size:clamp(1.6rem,2.2vw,2.1rem);}
+.index-mode h2 span {color:var(--rubric); font-size:.8em;}
+.index-mode p {margin:0;}
+.index-catalog, .index-section {scroll-margin-top:16px; outline:none;}
+.index-catalog > h2 {font-size:clamp(1.9rem,3vw,2.6rem); margin:16px 0; padding-bottom:12px; border-bottom:4px double var(--line);}
+.index-section {display:grid; grid-template-columns:17% 1fr; gap:12px; padding:12px 0 22px;}
+.index-section + .index-section {border-top:1px solid #745b4066; padding-top:22px;}
+.index-section h3 {margin:4px 0 0; font-size:1.7rem;}
+.index-lessons {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
+#guards .index-lessons {grid-template-columns:1fr;}
+#meisterhau .index-lessons {grid-template-columns:repeat(3,minmax(0,1fr));}
+.index-lesson {color:var(--ink); padding:12px 16px; background:#fff9eb30; border:1px solid #73563866;}
+.index-lesson:hover {background:#fff9eb70; border-color:var(--rubric); text-decoration:none;}
+.index-lesson div {display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 12px; justify-content:space-between;}
+.index-lesson h4 {font:700 1.45rem/1.1 var(--title-font); margin:0;}
+.index-lesson div span {font-size:.83rem; color:var(--rubric-dark); white-space:nowrap;}
+.index-lesson p {margin:6px 0 0; font-size:.92rem; color:var(--ink-soft);}
+@media (max-width:960px) {
+  .index-section {grid-template-columns:minmax(0,1fr);}
+  .index-section h3 {display:inline; margin-left:12px;}
+  .index-mode p {grid-column:1/-1;}
+  .card.index-mode {padding:16px;}
+  #meisterhau .index-lessons {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@media (max-width:760px) {
+  .index-intro {grid-template-columns:1fr; gap:10px; padding:24px;}
+  .index-intro img {width:min(100%, 350px); justify-self:center;}
+  .index-modes {grid-template-columns:1fr; gap:10px;}
+  .index-mode h2 {font-size:1.6rem;}
+  .card.index-mode {grid-template-columns:48px minmax(0,1fr); align-items:start; gap:12px;}
+  .mode-mark {margin-top:6px;}
+  .nav-menu nav {padding:10px; width:min(360px, calc(100vw - 32px)); max-height:calc(100dvh - 92px);}
+  .nav-primary, .nav-groups {grid-template-columns:1fr; gap:0;}
+  .nav-primary a {justify-content:start;}
+  .nav-primary {padding-bottom:6px;}
+  .nav-groups h2 {margin-top:10px; padding-bottom:5px; border-bottom:1px solid #745b4066;}
+}
+@media (max-width:580px) {
+  .index-lessons, #meisterhau .index-lessons {grid-template-columns:1fr;}
+  .index-catalog > h2 {margin:4px 0;}
+  .index-intro h1 {font-size:2.55rem;}
+  .index-section h3 {font-size:1.45rem;}
+  .home-manuscript {gap:12px;}
+  .card.index-mode > div {display:contents;}
+  .index-mode .rubric, .index-mode h2 {grid-column:2;}
+  .index-mode h2 {margin-top:-9px; margin-bottom:0;}
+  .mode-mark {grid-row:span 2;}
+}
+@media (max-width:370px) {
+  .top .brand {font-size:1.45rem;}
+  .nav-menu summary {padding:6px 9px;}
+}
+.story-frame .target-card.manuscript-panel::before {content:none;}
+.checkpoint-storyboard .story-frame {flex:1 0 105px; min-width:0; background:var(--paper-light); border-width:1px; align-items:center;}
+.checkpoint-storyboard .story-frame.active {border:2px solid var(--rubric); box-shadow:0 0 0 1px var(--rubric);}
+.checkpoint-storyboard .story-frame .target-pose-svg.engraving {height:124px; aspect-ratio:auto; background:#ead5a7; border:0;}
+.story-frame .story-caption {display:flex; gap:8px; justify-content:center; align-items:baseline; width:100%; font:700 1rem/1.15 var(--body-font); padding:9px;}
+.story-detail header, .story-detail footer {flex-wrap:wrap;}
+.story-detail footer button {flex:1; padding-inline:8px; min-width:0;}
+@media(max-width:700px) {
+  .checkpoint-storyboard {scroll-snap-type:x proximity;}
+  .checkpoint-storyboard .story-frame {flex-basis:94px; scroll-snap-align:start;}
+  .checkpoint-storyboard .story-frame .target-pose-svg.engraving {height:98px;}
+  .story-frame .story-caption {font-size:.79rem; padding:5px 3px; display:block; text-align:center; overflow-wrap:anywhere;}
+  .drill-heading h1 {overflow-wrap:anywhere;}
+}
+@media(max-width:350px) {
+  .top .brand {font-size:1.28rem;}
+  .nav-menu summary {min-width:69px; gap:6px; padding-inline:6px;}
+  .nav-menu nav {width:calc(100vw - 42px);}
+}
