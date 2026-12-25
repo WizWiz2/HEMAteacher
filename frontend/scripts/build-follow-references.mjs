@@ -30,13 +30,50 @@ function reconstruct(source, frame) {
   return points;
 }
 
-// Interpolate the rig's elevation and lateral angle at the SAME time as the
-// body. The fighter's right is -Y (screen left in the front camera).
-function blade(source, t) {
+// Corrections for the master rig in metres. Offsets are lateral and vertical,
+// angles are elevation and lateral rotation of the sword in degrees.
+const corrections = {
+  scheitelhau: {lift: [.11, .19], drop: [.02, .23], finish: [0, .29, -3, 0]},
+  schielhau: {extend: [0, .15, 4, -8], finish: [0, .14, -5, -10]},
+  krumphau: {k2: [.04, .01, 67, 18], cross: [.12, .06, -8, -16], finish: [.16, .09, -20, -26]},
+  zwerchhau: {z2: [0, .10], cross: [0, .17], finish: [-.025, .18]},
+};
+
+function segment(source, t) {
   const tl = source.timeline_s;
   const i = tl.findIndex(([end]) => end > t);
   const [start, from] = tl[i - 1], [end, to] = tl[i];
-  const u = smooth((t - start) / (end - start));
+  return {from, to, u: smooth((t - start) / (end - start))};
+}
+
+// Solve both arms to the same rigid grip. Bend down and slightly outwards
+// throughout the cut so that the elbow never flips at extension.
+function elbow(shoulder, hand, side) {
+  const delta = hand.map((v, i) => v - shoulder[i]);
+  const d = Math.hypot(...delta);
+  const upper = .29, lower = .35;
+  if (d > upper + lower || d < lower - upper) throw Error("Grip out of reach: " + d);
+  const axis = delta.map(v => v / d);
+  const pole = [0, side * .42, -1];
+  const dot = axis.reduce((sum, v, i) => sum + v * pole[i], 0);
+  const bend = pole.map((v, i) => v - dot * axis[i]);
+  const along = (upper ** 2 - lower ** 2 + d ** 2) / (2 * d);
+  const scale = Math.sqrt(upper ** 2 - along ** 2) / Math.hypot(...bend);
+  return shoulder.map((v, i) => v + along * axis[i] + scale * bend[i]);
+}
+
+// Interpolate the rig's elevation and lateral angle at the SAME time as the
+// body. The fighter's right is -Y (screen left in the front camera).
+function blade(source, t) {
+  const { from, to, u } = segment(source, t);
+  // The Zwerch sweeps in azimuth around the head. Interpolating the
+  // original two rig angles independently sent the tip back overhead.
+  if (source.sweep && t >= source.sweep.start && t < source.sweep.end) {
+    const {start, end, yaw, pitch} = source.sweep;
+    const r = smooth((t - start) / (end - start));
+    const a = yaw[0] + r * (yaw[1] - yaw[0]), b = pitch[0] + r * (pitch[1] - pitch[0]);
+    return [Math.cos(a) * Math.cos(b), Math.sin(a) * Math.cos(b), Math.sin(b)];
+  }
   const angle = key => (source.keyframes_used[from][key] * (1 - u) + source.keyframes_used[to][key] * u) * Math.PI / 180;
   const a = angle("sword_ang"), b = angle("sword_lat");
   return [Math.cos(a) * Math.cos(b), -Math.sin(b), Math.sin(a) * Math.cos(b)];
@@ -114,11 +151,18 @@ function build(source, view, id) {
     if (strike) {
       const axis = blade(source, t);
       const hands = mean(pose.left_wrist, pose.right_wrist);
+      const {from, to, u} = segment(source, t);
+      const offsets = corrections[id];
+      for (let j = 0; j < 2; j++) {
+        hands[j + 1] += (offsets?.[from]?.[j] ?? 0) * (1 - u) + (offsets?.[to]?.[j] ?? 0) * u;
+      }
       const onSword = metres => hands.map((n, j) => n + axis[j] * metres);
       // Use grip contact points instead of wrist bone centres in the drawing.
       // Two hands 18 cm apart, right nearest the guard, 95 cm blade.
       pose.left_wrist = onSword(-.09);
       pose.right_wrist = onSword(.09);
+      pose.left_elbow = elbow(pose.left_shoulder, pose.left_wrist, 1);
+      pose.right_elbow = elbow(pose.right_shoulder, pose.right_wrist, -1);
       const guard = xy(onSword(.15)), tip = xy(onSword(1.10));
       weapon.push([...guard, ...tip].map(pack));
     }
@@ -134,6 +178,14 @@ const clips = {}, weapons = {};
 for (const drill of DRILLS) {
   const file = new URL("../../test-data/mock-videos/" + drill + "/tall_slim_male_master.json", import.meta.url);
   const source = JSON.parse(readFileSync(file, "utf8"));
+  for (const [name, [, , sword_ang, sword_lat]] of Object.entries(corrections[drill] ?? {})) {
+    if (sword_ang !== undefined) Object.assign(source.keyframes_used[name], {sword_ang, sword_lat});
+  }
+  if (drill === "zwerchhau") {
+    const [start, end] = ["chamber", "finish"].map(k => source.timeline_s.find(([, name]) => name === k)[0]);
+    const axes = [blade(source, start), blade(source, end)];
+    source.sweep = {start, end, yaw: axes.map(([x, y]) => Math.atan2(y, x)), pitch: axes.map(([, , z]) => Math.asin(z))};
+  }
   for (const view of ["front", "side"]) {
     const key = view + ":" + drill;
     const { clip, weapon } = build(source, view, drill);

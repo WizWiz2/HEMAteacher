@@ -24,8 +24,8 @@ function repsLabel(n: number) {
 
 /** Soft reading of the score: renders as references make 40-60 a normal live repetition, so no verdict below that. */
 function similarityBand(sim: number): string {
-  if (sim >= 70) return "Близко к эталону";
-  if (sim >= 35) return "Обычный живой повтор: сравнивай с прошлыми";
+  if (sim >= 70) return "Траектория близка к эталону";
+  if (sim >= 35) return "Сравни траекторию с предыдущими повторами";
   return "Движение сильно отличается от эталона";
 }
 
@@ -237,6 +237,7 @@ export function FollowAlongPage() {
           {flash > 0 && last && <div key={flash} className="follow-rep-flash" aria-hidden="true">{last.index}</div>}
           {cameraExpanded && <div className="follow-expanded-status">
             <span role="status">{status}</span><strong>{repsLabel(reps.length)}</strong>
+            {last?.checks?.length ? <span className="follow-compact" aria-live="polite">№ {last.index} · {last.hint ?? "Видимые признаки совпали"}</span> : null}
             {!live.live ? <button type="button" disabled={live.phase !== "idle"} onClick={() => void live.start("user")}>{live.phase === "requesting" ? "Подключаю камеру…" : "Включить камеру"}</button>
               : session === "running" ? <button type="button" onClick={finishSession}>Завершить подход</button>
               : <button type="button" onClick={startSession} disabled={!live.live || live.phase !== "ready"}>Начать подход</button>}
@@ -268,7 +269,13 @@ export function FollowAlongPage() {
         {last ? <>
           <div className="follow-score"><span>Сходство с эталоном</span><strong>{last.similarity}</strong><span>/ 100</span></div>
           <div className="follow-meter" aria-hidden="true"><i style={{width: `${last.similarity}%`}} /></div>
-          <p className="follow-band">{similarityBand(last.similarity)}</p>
+          {last.checks?.length ? <div className="follow-checks" aria-live="polite">
+            <strong>Повтор № {last.index} · Что увидела камера</strong>
+            <ul>{last.checks.map(c => <li key={c.label} className={c.status}>
+              <span aria-hidden="true">{c.status === "pass" ? "✓" : c.status === "adjust" ? "!" : "?"}</span>
+              {c.label} · {c.status === "pass" ? "совпало" : c.status === "adjust" ? "поправь" : "не видно"}
+            </li>)}</ul>
+          </div> : <p className="follow-band">{similarityBand(last.similarity)}</p>}
           {last.hint && <p className="follow-hint">{last.hint}</p>}
         </> : <p className="follow-hint">{session === "running" ? "Каждое завершённое движение с возвратом в стойку — один повтор." : "Сходство появится после первого повтора."}</p>}
         {reps.length > 1 && <ol className="follow-history" aria-label="Последние повторы">{reps.slice(-8).map(r => <li key={r.index} title={`Повтор ${r.index}`}>{r.similarity}</li>)}</ol>}
@@ -300,7 +307,9 @@ export function FollowAlongPage() {
     </section>
 
     <details className="meyer-about"><summary>Как считается</summary>
-      <p>Повтор — это выход из стойки и возврат в неё (для ударов) или законченный шаг (для шагов). Сходство — грубая мера близости траектории твоих кистей и стоп к эталонным повторам: 100 — почти как эталон. Эталоны — компьютерные модели, поэтому у живого человека правильный повтор обычно набирает 40–60. Ориентируйся на то, растут ли сходство и стабильность от подхода к подходу, а не на точное число. Сходство не определяет, какой именно удар ты сделал, и не проверяет клинок. Лучше всего камера видит, когда ты стоишь к ней лицом или вполоборота, целиком в кадре.</p>
+      <p>Счётчик отмечает завершённые движения, в том числе с ошибками. Сходство от 0 до 100 показывает, насколько траектория похожа на записанные образцы. Сравнивай свои повторы в одном ракурсе.</p>
+      <p>Для ударов начни из Vom Tag у правого плеча с левой ногой впереди. Задержись на мгновение в конце удара и вернись в стойку. Анфас лучше видно перенос и скрещение кистей, в профиль — вынос рук и смену ног. Если кисти перекрываются или стопы плохо видны, часть проверок останется без оценки.</p>
+      <p>Камера в этом режиме не определяет тип удара, положение клинка, работу лезвия и точку попадания. Совпадение видимых признаков не гарантирует правильную технику.</p>
     </details>
   </main>;
 }

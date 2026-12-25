@@ -56,3 +56,10 @@
 .frame-check li.ok span {color: #3d6b2f; font-weight: 700;}
 .frame-check li.bad {color: #8b1e1e;}
 .frame-check li.bad span {font-weight: 700;}
+.follow-checks {margin-top: 12px; font-size: .94rem;}
+.follow-checks ul {list-style: none; padding: 0; margin: 6px 0; display: flex; flex-wrap: wrap; gap: 6px 14px;}
+.follow-checks li span {display: inline-block; text-align: center; width: 1.2em; font-weight: 800;}
+.follow-checks .pass {color: #275831;}
+.follow-checks .adjust {color: #892d1c; font-weight: 700;}
+.follow-checks .unknown {color: #65533f;}
+.follow-compact {flex-basis: 100%; text-align: center;}

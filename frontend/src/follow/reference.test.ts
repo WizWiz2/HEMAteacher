@@ -64,6 +64,27 @@ describe("follow-along reference skeletons", () => {
     }
   });
 
+  it("shows distinct lines of attack at contact", () => {
+    const refs = withReferenceWeapons(set);
+    function contact(key: string) {
+      const c = refs.clips[key];
+      return poseAt(refs, c, c.moveMs[1]);
+    }
+    const high = contact("side:zwerchhau");
+    expect(high.left_wrist[1]).toBeLessThan(high.head[1]);
+    expect(Math.abs(high.sword_tip[1] - high.sword_grip[1])).toBeLessThan(.2);
+    const vertical = contact("front:scheitelhau");
+    expect(Math.abs(vertical.sword_tip[0] - vertical.head[0])).toBeLessThan(.05);
+    expect(vertical.sword_grip[1]).toBeLessThan(vertical.head[1]);
+    const turned = contact("side:schielhau");
+    expect(turned.sword_tip[1]).toBeLessThan(turned.right_shoulder[1]);
+    const crossed = contact("front:krumphau");
+    expect(crossed.right_wrist[0]).toBeGreaterThan(crossed.left_wrist[0] + .1);
+    const diagonal = contact("front:zornhau");
+    expect(diagonal.sword_tip[0]).toBeGreaterThan(diagonal.sword_grip[0] + .4);
+    expect(diagonal.sword_tip[1]).toBeGreaterThan(diagonal.sword_grip[1] + .4);
+  });
+
   it("closes every loop without dropped joints, camera cuts or a blade jump", () => {
     for (const [key, c] of Object.entries(withReferenceWeapons(set).clips)) {
       expect(c.frames[0], key).toEqual(c.frames.at(-1));
@@ -91,6 +112,10 @@ describe("follow-along reference skeletons", () => {
             [name, {x: .5 + x * .1, y: .45 + y * .1 * 1280 / 720, z: 0, visibility: 1}]));
           const sample = processor.process({timestampMs: timeMs, width: 1280, height: 720, landmarks}, "right", "full_body", view);
           counter.push({timeMs, features: sample.motionUsable ? sample.features : null});
+        }
+        for (const rep of counter.reps) {
+          expect(rep.checks?.length, view + ":" + drill).toBe(4);
+          expect(rep.checks?.filter(c => c.status !== "pass"), view + ":" + drill).toEqual([]);
         }
         expect(counter.reps, view + ":" + drill).toHaveLength(2);
       }

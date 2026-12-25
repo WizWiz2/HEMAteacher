@@ -66,3 +66,17 @@ it("does not accept a reverse playback of frontal strikes as a cut", () => {
   }
   expect(accepted).toBeGreaterThanOrEqual(28);
 }, 60000);
+
+it("separates a frontal cut from a frozen wind-up on recorded landmarks", () => {
+  const fx = loadMotionFixture(), drills = loadDrills();
+  const clips = fx.clips.filter(c => c.variant === "real:front" && c.move && c.drill.endsWith("hau"));
+  expect(clips.some(c => c.drill === "krumphau")).toBe(true);
+  const zwerch = clips.find(c => c.drill === "zwerchhau")!;
+  expect(streamClip(zwerch, fx.names, drills.find(d => d.id === zwerch.drill)!).completed).toBe(true);
+  for (const c of clips) {
+    const drill = drills.find(d => d.id === c.drill)!;
+    for (const mutation of ["truncated", "reversed", "gap", "frozen"] as const) {
+      expect(streamClip(mutate(c, mutation), fx.names, drill).completed, c.id + mutation).toBe(false);
+    }
+  }
+});

@@ -129,44 +129,44 @@ export const POSE_PRESETS: Record<string, TargetPose> = {
     sword: [[0.08, 1.34], [-0.5, 1.8]],
   }),
   "krump-cross": pose({
-    front: "right", stance: 1, hand: [0.52, 0.98], leftElbow: [0.24, 1.02], rightElbow: [0.28, 0.9],
-    sword: [[0.52, 0.98], [1.35, 0.42]],
+    front: "right", stance: 1, hand: [0.61, 1.07], leftElbow: [0.24, 1.02], rightElbow: [0.28, 0.9],
+    sword: [[0.61, 1.07], [1.46, 0.95]],
   }),
   "krump-finish": pose({
-    front: "right", hand: [0.58, 0.68], leftElbow: [0.3, 0.8], rightElbow: [0.34, 0.72],
-    sword: [[0.58, 0.68], [1.38, 0.18]],
+    front: "right", hand: [0.72, 0.89], leftElbow: [0.3, 0.8], rightElbow: [0.34, 0.72],
+    sword: [[0.72, 0.89], [1.55, 0.55]],
   }),
   "zwerch-chamber": pose({
-    hand: [0.1, 1.16], leftElbow: [-0.02, 1.03], rightElbow: [0.2, 1],
-    sword: [[0.1, 1.16], [-0.78, 1.22]],
+    hand: [0.3, 1.46], leftElbow: [-0.02, 1.03], rightElbow: [0.2, 1],
+    sword: [[0.3, 1.46], [-0.58, 1.62]],
   }),
   "zwerch-extend": pose({
-    front: "right", stance: 1, hand: [0.64, 1.04], leftElbow: [0.36, 1.02], rightElbow: [0.4, 0.96],
-    sword: [[0.64, 1.04], [1.62, 1.02]],
+    front: "right", stance: 1, hand: [0.61, 1.5], leftElbow: [0.36, 1.02], rightElbow: [0.4, 0.96],
+    sword: [[0.61, 1.5], [1.59, 1.54]],
   }),
   "zwerch-finish": pose({
-    front: "right", hand: [0.68, 1], leftElbow: [0.4, 1], rightElbow: [0.44, 0.94],
-    sword: [[0.68, 1], [1.56, 0.92]],
+    front: "right", hand: [0.73, 1.46], leftElbow: [0.4, 1], rightElbow: [0.44, 0.94],
+    sword: [[0.73, 1.46], [1.68, 1.43]],
   }),
   "schiel-chamber": pose({
     hand: [0.18, 1.28], leftElbow: [-0.02, 1.08], rightElbow: [0.2, 1],
     sword: [[0.18, 1.28], [0.95, 1.62]],
   }),
   "schiel-extend": pose({
-    front: "right", stance: 1, hand: [0.62, 0.96], leftElbow: [0.34, 0.98], rightElbow: [0.4, 0.88],
-    sword: [[0.62, 0.96], [1.55, 0.82]],
+    front: "right", stance: 1, hand: [0.61, 1.32], leftElbow: [0.34, 0.98], rightElbow: [0.4, 0.88],
+    sword: [[0.61, 1.32], [1.54, 1.38]],
   }),
   "schiel-finish": pose({
-    front: "right", hand: [0.68, 0.9], leftElbow: [0.4, 0.94], rightElbow: [0.44, 0.84],
-    sword: [[0.68, 0.9], [1.55, 0.72]],
+    front: "right", hand: [0.76, 1.2], leftElbow: [0.4, 0.94], rightElbow: [0.44, 0.84],
+    sword: [[0.76, 1.2], [1.69, 1.12]],
   }),
   "scheitel-extend": pose({
-    front: "right", stance: 1, hand: [0.5, 1.12], leftElbow: [0.22, 1.06], rightElbow: [0.28, 0.98],
-    sword: [[0.5, 1.12], [1.3, 1.58]],
+    front: "right", stance: 1, hand: [0.56, 1.62], leftElbow: [0.22, 1.06], rightElbow: [0.28, 0.98],
+    sword: [[0.56, 1.62], [1.36, 2.24]],
   }),
   "scheitel-finish": pose({
-    front: "right", hand: [0.7, 0.95], leftElbow: [0.4, 0.98], rightElbow: [0.46, 0.88],
-    sword: [[0.7, 0.95], [1.62, 0.95]],
+    front: "right", hand: [0.77, 1.46], leftElbow: [0.4, 0.98], rightElbow: [0.46, 0.88],
+    sword: [[0.77, 1.46], [1.69, 1.41]],
   }),
 };
 

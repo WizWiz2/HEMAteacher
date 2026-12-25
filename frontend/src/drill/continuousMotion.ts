@@ -1,3 +1,4 @@
+import { checkStrike, checkHint } from "./strikeChecks";
 import patternsData from './motionPatterns.json';
 import modelData from './motionModel.json';
 import frontPatternsData from './motionPatterns.front.json';
@@ -87,9 +88,14 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     attempt={phase:'position',message:'Прими исходную позицию',samples:[]};
   }
   const sample={timeMs,vector,features:features ?? undefined};
+  // Frontal ankles can cross or swap in projection. For a cut, use the
+  // visible hand for stillness, keeping feet in the recognition features.
+  const frontStrike = view === 'front' && id.endsWith('hau');
+  const stillDistance = (a: number[], b: number[]) =>
+    frontStrike ? distance(a.slice(0, 2), b.slice(0, 2)) : distance(a, b);
   if(attempt.phase==='position') {
     const nearStart=!id.endsWith('hau') || vector[1] > .55;
-    const stable=!attempt.last || distance(vector,attempt.last.vector)<.035;
+    const stable = !attempt.last || stillDistance(vector, attempt.last.vector) < (frontStrike ? .07 : .035);
     const since=nearStart&&stable?(runtime.validSince??timeMs):null;
     const armed=since!==null && timeMs-since>=200;
     return {...runtime,validSince:since,match:null,motion:{phase:armed?'armed':'position',message:armed?'Готов. Выполни движение целиком':'Прими исходную позицию',baseline:vector,last:sample,samples:[]}};
@@ -111,7 +117,7 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   // Estimate settling over a camera-time window: single-frame wrist jitter
   // must not keep an otherwise finished movement running indefinitely.
   const anchor=samples.find(s=>s.timeMs>=timeMs-200) ?? attempt.last!;
-  const speed=distance(vector,anchor.vector)/Math.max(1,timeMs-anchor.timeMs)*1000;
+  const speed=stillDistance(vector,anchor.vector)/Math.max(1,timeMs-anchor.timeMs)*1000;
   const extent=extentOf(pattern);
   // Excursion prevents a frozen pose or an almost stationary wobble from being judged at all.
   const excursion=Math.max(...samples.map(s=>distance(s.vector,attempt.baseline!)));
@@ -141,7 +147,16 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     if(decision.kind==='accepted') {
       // The frontal projection can make a return look like a new cut. Use
       // the same trained templates and margin to check the opposite direction.
-      if (view === 'front' && id.endsWith('hau')) {
+      if (frontStrike) {
+        // A frozen wind-up can already resemble a full cut. The frontal
+        // cut must also travel inward from the outside guard. Use the
+        // settled median so a single swapped wrist cannot finish the cut.
+        const lastX = samples.filter(s => s.timeMs >= timeMs - 200).map(s => s.vector[0]).sort((a,b) => a-b);
+        const fromX = attempt.baseline![0], toX = lastX[Math.floor(lastX.length / 2)];
+        const minTravel = id === 'zwerchhau' ? .22 : id === 'krumphau' ? .13 : 0;
+        if (minTravel && Math.abs(fromX) > .2 && (fromX - toX) * Math.sign(fromX) < minTravel)
+          return {...runtime, motion: {...attempt, samples, last: sample, awaitMove: true,
+            settledSince: undefined, message: 'Доведи движение рук до конца удара'}};
         const reverse = [...segment].reverse().map(s => ({ timeMs: timeMs - s.timeMs, features: s.features }));
         const seq = prepareSequence(reverse, model.pathScales, model.points);
         const back = seq && recognize(seq, model, model.templates.filter(t => t.drill === id));
@@ -179,12 +194,8 @@ function motionFeedback(id: string, samples: MotionSample[], pattern: Pattern, v
   if(view==='side' && torso.length>=samples.length*.8 && finishTorso.length>=4 && finishTorso[Math.floor(finishTorso.length/2)]>9)
     notes.push('К концу движения корпус заметно наклонён вперёд. Попробуй завершить следующую попытку с более вертикальным корпусом.');
   if(id.endsWith('hau')) {
-    const reach=samples.at(-1)!.vector[0]-samples[0].vector[0];
-    const target=Math.min(...pattern.templates.map(t=>t.frames.at(-1)![0]-t.frames[0][0]));
-    if(view==='side' && reach<target*.7) notes.push('Видимая кисть продвинулась вперёд меньше, чем в образцах. В следующей попытке попробуй довести вынос рук.');
-    if(Math.max(measured[2],measured[3])<Math.min(...expected.map(v=>Math.max(v[2],v[3])))*.7)
-      notes.push('Перемещение стоп во время удара небольшое относительно образцов. Проверь, что выполняешь шаг вместе с ударом.');
-    if(id==='zornhau' && measured[1]<Math.min(...expected.map(v=>v[1]))*.65) notes.push('Вертикальное движение видимой кисти небольшое. Повтори удар с более отчётливым движением сверху вниз.');
+    const hint = checkHint(checkStrike(id, view, samples));
+    if (hint) notes.push(hint);
   } else {
     if(Math.max(measured[0],measured[1])<Math.min(...expected.map(v=>Math.max(v[0],v[1])))*.7)
       notes.push('Перемещение стоп меньше, чем в образцах. Попробуй сделать шаг более отчётливо, сохраняя равновесие.');

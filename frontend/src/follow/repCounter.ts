@@ -1,3 +1,4 @@
+import { checkStrike, checkHint, type StrikeCheck } from "../drill/strikeChecks";
 // Follow-along mode: movement-based repetition counting and soft similarity, independent of the
 // accept/reject recogniser. A repetition is a burst of movement between two settled poses; a burst that
 // brings the body back to where the previous repetition started is the return to guard and is not counted.
@@ -8,6 +9,7 @@ import { motionPatternFor, recognitionModel, type MotionView } from "../drill/co
 
 export interface FollowSample { timeMs: number; features: Record<string, number> | null }
 export interface FollowRep {
+  checks?: StrikeCheck[];
   index: number;
   startMs: number;
   endMs: number;
@@ -396,9 +398,11 @@ export class RepCounter {
       const sc = scoreSegment(this.drill, timed(p), this.view);
       if (sc && (!score || sc.similarity > score.similarity)) score = sc;
     }
+    const checks = checkStrike(this.drill, this.view, b.samples);
     const rep: FollowRep = {
+      checks,
       index: this.reps.length + 1, startMs: b.startMs, endMs: sample.timeMs,
-      similarity: score?.similarity ?? 0, distance: score?.distance ?? Infinity, tempo: score?.tempo ?? 1, hint: score?.hint ?? null,
+      similarity: score?.similarity ?? 0, distance: score?.distance ?? Infinity, tempo: score?.tempo ?? 1, hint: checkHint(checks) ?? score?.hint ?? null,
       consistency: null, seq: score?.seq,
     };
     const prev = this.reps.at(-1);
