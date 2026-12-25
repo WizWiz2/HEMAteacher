@@ -1,4 +1,6 @@
-import { CROPS, plateSource, type Part } from "./engravingPlates";
+import { useId, type ReactNode } from "react";
+import { engravingRig, type Layer } from "./engravingRig";
+import { CROPS, plateSource } from "./engravingPlates";
 import type { TargetPose } from "../drill/types";
 import type { CameraView, Facing } from "../live/normalize";
 import { retargetPose } from "../live/anatomy";
@@ -6,24 +8,26 @@ import { solveElbow } from "../drill/armGeometry";
 import { targetPoseFor } from "../drill/posePresets";
 
 type Point = [number, number];
-// Cropping the original artwork in SVG keeps all parts on one cached texture.
-function Plate({ part, x, y, width, height }: {
-  part: Part; x: number; y: number; width: number; height: number;
-}) {
-  const [cx, cy, cw, ch] = CROPS[part];
+function DrawingLayer({ layer }: { layer: Layer }) {
+  const id = useId();
+  const transform = `translate(${layer.origin.join(" ")}) rotate(${layer.angle*180/Math.PI}) scale(${layer.mirror ? -1 : 1} ${"invert" in layer && layer.invert ? -1 : 1})`;
+  if (!("part" in layer)) {
+    return <polygon transform={transform} points={layer.points.join(" ")} fill={layer.color}
+      stroke="#342313" strokeWidth={layer.stroke} />;
+  }
+  const {part,x,y,width,height,clip} = layer;
   const revised = plateSource(part) === "engraving-torso-sleeves";
-  return <svg x={x} y={y} width={width} height={height}
-    viewBox={`${cx - 3} ${cy - 3} ${cw + 6} ${ch + 6}`} preserveAspectRatio="none" overflow="hidden">
-    <image href={`${import.meta.env.BASE_URL}theme/${plateSource(part)}.png`}
-      width={revised ? 1254 : 1024} height={revised ? 1254 : 1536} />
-  </svg>;
-}
-
-function Segment({ from, to, part, width }: { from: Point; to: Point; part: Part; width: number }) {
-  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-  const angle = Math.atan2(to[1] - from[1], to[0] - from[0]) * 180 / Math.PI - 90;
-  return <g transform={`translate(${from[0]} ${from[1]}) rotate(${angle})`}>
-    <Plate part={part} x={-width / 2} y={-5} width={width} height={length + 10} />
+  return <g transform={transform}>
+    {clip && <defs><clipPath id={id}><polygon points={clip.join(" ")} /></clipPath></defs>}
+    <g clipPath={clip ? `url(#${id})` : undefined}>
+      <g transform={layer.shear ? `matrix(1 ${layer.shear} 0 1 0 0)` : undefined}>
+      <svg x={x} y={y} width={width} height={height}
+        viewBox={CROPS[part].join(" ")} preserveAspectRatio="none" overflow="hidden">
+        <image href={`${import.meta.env.BASE_URL}theme/${plateSource(part)}.png`}
+          width={revised ? 1254 : 1024} height={revised ? 1254 : 1536} />
+      </svg>
+      </g>
+    </g>
   </g>;
 }
 
@@ -102,11 +106,12 @@ export function engravingJoints(pose: TargetPose, view: CameraView, facing: Faci
       const dx = x - shoulder[0], dy = y - shoulder[1], distance = Math.hypot(dx, dy);
       if (distance > 69) { x = shoulder[0] + dx / distance * 69; y = shoulder[1] + dy / distance * 69; }
     }
-    const dx = view === "front" ? 0 : (pose.sword.tip.x - pose.sword.grip.x) * mirror;
+    const dx = view === "front" ? -((pose.sword.tip.z ?? 0) - (pose.sword.grip.z ?? 0)) * 90 / 80
+      : (pose.sword.tip.x - pose.sword.grip.x) * mirror;
     const dy = -(pose.sword.tip.y - pose.sword.grip.y);
     const length = Math.hypot(dx, dy) || 1;
-    points.left_wrist = [x + dx / length * 5, y + dy / length * 5];
-    points.right_wrist = [x - dx / length * 5, y - dy / length * 5];
+    points.right_wrist = [x + dx / length * 5, y + dy / length * 5];
+    points.left_wrist = [x - dx / length * 5, y - dy / length * 5];
   }
   for (const side of ["left", "right"]) {
     const direction = side === "left" ? 1 : -1;
@@ -115,7 +120,8 @@ export function engravingJoints(pose: TargetPose, view: CameraView, facing: Faci
     const elbow = points[`${side}_elbow`];
     if (shoulder && wrist && elbow) {
       // Preserve the target hand position, with a human upper-arm/forearm ratio.
-      // Choose the bend nearest the original elbow; in a frontal view bend outwards.
+      // Bend outwards in front view. In profile favour the lower solution so
+    // the far forearm cannot emerge from the face or cross the neck.
       const dx = wrist[0] - shoulder[0], dy = wrist[1] - shoulder[1];
       const distance = Math.max(1, Math.hypot(dx, dy));
       const upper = 42, lower = 37;
@@ -128,49 +134,23 @@ export function engravingJoints(pose: TargetPose, view: CameraView, facing: Faci
       ];
       points[`${side}_elbow`] = candidates.sort((a, b) => view === "front"
         ? direction * (b[0] - a[0])
-        : Math.hypot(a[0] - elbow[0], a[1] - elbow[1]) - Math.hypot(b[0] - elbow[0], b[1] - elbow[1]))[0];
+        : b[1] - a[1])[0];
     }
   }
   return points;
 }
 
-export function EngravingFigure({ joints, view, facing }: {
-  joints: Record<string, Point>; view: CameraView; facing: Facing;
+export function EngravingFigure({ joints, view, facing, children }: {
+  joints: Record<string, Point>; view: CameraView; facing: Facing; children?: ReactNode;
 }) {
   const ls = joints.left_shoulder, rs = joints.right_shoulder;
-  const lh = joints.left_hip, rh = joints.right_hip;
-  if (!ls || !rs || !lh || !rh) return null;
-  const shoulder: Point = [(ls[0] + rs[0]) / 2, (ls[1] + rs[1]) / 2 - 12];
-  const hip: Point = [(lh[0] + rh[0]) / 2, (lh[1] + rh[1]) / 2];
-  const torsoLength = Math.hypot(hip[0] - shoulder[0], hip[1] - shoulder[1]);
-  const torsoAngle = Math.atan2(hip[1] - shoulder[1], hip[0] - shoulder[0]) * 180 / Math.PI - 90;
-  const limbs = (side: string, arms: boolean) => {
-    const a = joints[`${side}_${arms ? "shoulder" : "hip"}`];
-    const b = joints[`${side}_${arms ? "elbow" : "knee"}`];
-    const c = joints[`${side}_${arms ? "wrist" : "ankle"}`];
-    if (!a || !b || !c) return null;
-    return <g>
-      <Segment from={a} to={b} part={arms ? "upperArm" : "thigh"} width={arms ? 28 : 36} />
-      <Segment from={b} to={c} part={arms ? "forearm" : "calf"} width={arms ? 19 : 23} />
-      {arms
-        ? <g transform={`translate(${c[0]} ${c[1]}) rotate(${Math.atan2(c[1] - b[1], c[0] - b[0]) * 180 / Math.PI}) scale(1 ${side === "right" ? -1 : 1})`}>
-            <Plate part="hand" x={-9} y={-6.5} width={18} height={13} />
-          </g>
-        : <g transform={`translate(${c[0]} ${c[1]}) scale(${view === "front" ? (side === "right" ? -1 : 1) : facing === "left" ? -1 : 1} 1)`}>
-            <Plate part="shoe" x={-10} y={-7} width={34} height={17} />
-          </g>}
-    </g>;
-  };
+  if (!ls || !rs || !joints.left_hip || !joints.right_hip) return null;
+  // Checkpoint shoulders include the 12-unit offset to the visible sleeve.
+  const pose = {...joints, left_shoulder:[ls[0],ls[1]-12] as Point, right_shoulder:[rs[0],rs[1]-12] as Point};
+  const rig = engravingRig(pose,view,view === "side" && facing === "left",!!children,false);
   return <g className="engraved-figure">
-    {limbs("right", false)}
-    {limbs("left", false)}
-    {view === "side" && limbs("right", true)}
-    <g transform={`translate(${shoulder[0]} ${shoulder[1]}) rotate(${torsoAngle}) scale(${view === "side" && facing === "left" ? -1 : 1} 1)`}>
-      <Plate part="head" x={-15} y={-48} width={31} height={45} />
-      <Plate part={view === "front" ? "front" : "side"} x={view === "front" ? -33 : -24} y={view === "front" ? -18 : -21}
-        width={view === "front" ? 66 : 51} height={torsoLength + 30} />
-    </g>
-    {view === "front" && limbs("right", true)}
-    {limbs("left", true)}
+    {rig.body.map((layer,i) => <DrawingLayer key={i} layer={layer} />)}
+    {children}
+    {rig.hands.map((layer,i) => <DrawingLayer key={i} layer={layer} />)}
   </g>;
 }

@@ -1,4 +1,5 @@
-import { CROPS, plateSource, type Part } from "../components/engravingPlates";
+import { engravingRig, type Layer } from "../components/engravingRig";
+import { CROPS, plateSource } from "../components/engravingPlates";
 import type { Point, ReferencePose } from "./reference";
 import type { CameraView } from "../live/normalize";
 
@@ -11,90 +12,103 @@ export async function loadAtlas(): Promise<Atlas> {
     return image;
   };
   const [body, limbs] = await Promise.all([load("engraving-torso-sleeves"), load("engraving-anatomy")]);
-  return {"engraving-torso-sleeves": body, "engraving-anatomy": limbs};
+  return { "engraving-torso-sleeves": body, "engraving-anatomy": limbs };
 }
 
-const midpoint = (a: Point, b: Point): Point => [(a[0]+b[0])/2, (a[1]+b[1])/2];
-const span = (a: Point, b: Point) => Math.hypot(b[0]-a[0], b[1]-a[1]);
-const direction = (a: Point, b: Point) => Math.atan2(b[1]-a[1], b[0]-a[0]);
+const span = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const direction = (a: Point, b: Point) => Math.atan2(b[1] - a[1], b[0] - a[0]);
 
 // Use the same illustration plates as the checkpoint cards, driven by the
 // projected master joints. Never retarget the live overlay or scoring data.
-export function drawMaster(ctx: CanvasRenderingContext2D, atlas: Atlas, p: ReferencePose, view: CameraView, flip: boolean) {
-  const shoulder = midpoint(p.left_shoulder, p.right_shoulder), hip = midpoint(p.left_hip, p.right_hip);
-  const unit = span(shoulder, hip);
-  const front = view === "front";
-  const plate = (part: Part, anchor: Point, angle: number, width: number, height: number, top: number, mirror = false) => {
-    const [x,y,w,h] = CROPS[part];
+export function drawMaster(
+  ctx: CanvasRenderingContext2D,
+  atlas: Atlas,
+  p: ReferencePose,
+  view: CameraView,
+  flip: boolean,
+) {
+  const { body, hands, unit } = engravingRig(p, view, flip, !!p.sword_grip, true);
+  function polygon(points: Point[]) {
+    ctx.beginPath();
+    ctx.moveTo(...points[0]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i]);
+    ctx.closePath();
+  }
+  function paint(layer: Layer) {
     ctx.save();
-    ctx.translate(...anchor);
-    ctx.rotate(angle);
-    if (mirror) ctx.scale(-1,1);
-    ctx.drawImage(atlas[plateSource(part)], x, y, w, h, -width/2, top, width, height);
+    ctx.translate(...layer.origin);
+    ctx.rotate(layer.angle);
+    if (layer.mirror) ctx.scale(-1, 1);
+    if ("part" in layer) {
+      if (layer.invert) ctx.scale(1, -1);
+      if (layer.clip) {
+        polygon(layer.clip);
+        ctx.clip();
+      }
+      const { part, x, y, width, height } = layer;
+      if (layer.shear) ctx.transform(1, layer.shear, 0, 1, 0, 0);
+      const [sx, sy, sw, sh] = CROPS[part];
+      ctx.drawImage(atlas[plateSource(part)], sx, sy, sw, sh, x, y, width, height);
+    } else {
+      polygon(layer.points);
+      ctx.fillStyle = layer.color;
+      ctx.fill();
+      if (layer.stroke) {
+        ctx.strokeStyle = "#342313";
+        ctx.lineWidth = layer.stroke;
+        ctx.stroke();
+      }
+    }
     ctx.restore();
-  };
-  function segment(part: Part, a: Point, b: Point, width: number) {
-    const length = span(a,b);
-    // Overlap at the joint and preserve sleeve volume when seen end-on.
-    const height = Math.max(length + unit * .16, unit * width * .83);
-    plate(part, midpoint(a,b), direction(a,b) - Math.PI/2, width * unit, height, -height/2);
-  }
-  function leg(side: string) {
-    const knee = p[side+"_knee"], ankle = p[side+"_ankle"];
-    segment("thigh", p[side+"_hip"], knee, .46);
-    segment("calf", knee, ankle, .29);
-    const out = front ? side === "right" ? -1 : 1 : flip ? -1 : 1;
-    const foot: Point = [ankle[0]+out*unit*.11, ankle[1]];
-    plate("shoe", foot, 0, (front ? .38 : .54)*unit, .255*unit, -.075*unit, out < 0);
-  }
-  function arm(side: string) {
-    const elbow = p[side+"_elbow"];
-    // In profile the socket on the doublet sits just behind and below
-    // the rig's neck. Attach the near sleeve to it, keeping the grip fixed.
-    const socket: Point = front ? p[side+"_shoulder"] :
-      [shoulder[0] + (flip ? .095 : -.095)*unit, shoulder[1]+unit*.12];
-    segment("upperArm", socket, elbow, .39);
-    segment("forearm", elbow, p[side+"_wrist"], .245);
-  }
-  function hand(side: string) {
-    const wrist = p[side+"_wrist"];
-    plate("hand", wrist, direction(p[side+"_elbow"],wrist), .245*unit, .19*unit, -.095*unit);
   }
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  leg("left"); leg("right");
-  if (!front) arm("left");
-  const lean = direction(shoulder,hip) - Math.PI/2;
-  const head: Point = [p.head[0], Math.max(p.head[1], shoulder[1] - unit*.405)];
-  plate("head", head, lean, unit*.42, unit*.625, -unit*.295, flip);
-  plate(front ? "front" : "side", shoulder, lean, unit*(front ? .99 : .70), unit*1.43, -unit*.22, flip);
-  if (front) arm("left");
-  arm("right");
+  body.forEach(paint);
   if (p.sword_grip && p.sword_tip) {
-    const g = p.sword_grip, tip = p.sword_tip, length = span(g,tip);
-    const rear = span(p.left_wrist,g) + unit*.10;
+    const g = p.sword_grip,
+      tip = p.sword_tip,
+      length = span(g, tip);
+    const rear = span(p.left_wrist, g) + unit * 0.1;
     ctx.save();
     ctx.translate(...g);
-    ctx.rotate(direction(g,tip));
-    ctx.scale(unit,unit);
+    ctx.rotate(direction(g, tip));
+    ctx.scale(unit, unit);
     const end = length / unit;
     ctx.strokeStyle = "#402415";
-    ctx.lineWidth = .028;
+    ctx.lineWidth = 0.028;
     ctx.lineJoin = ctx.lineCap = "round";
     ctx.fillStyle = "#fff5d6";
     ctx.beginPath();
-    ctx.moveTo(0,-.037); ctx.lineTo(end*.88,-.019); ctx.lineTo(end,0);
-    ctx.lineTo(end*.88,.019); ctx.lineTo(0,.037); ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = "#9b281e"; ctx.lineWidth = .013;
-    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(end,0); ctx.stroke();
-    ctx.strokeStyle = "#351c10"; ctx.lineWidth = .051;
-    ctx.beginPath(); ctx.moveTo(-rear/unit,0); ctx.lineTo(0,0);
-    ctx.moveTo(-.03,-.225); ctx.quadraticCurveTo(.025,0,-.03,.225); ctx.stroke();
-    ctx.fillStyle = "#a77b40"; ctx.lineWidth = .023;
-    ctx.beginPath(); ctx.arc(-rear/unit,0,.054,0,2*Math.PI); ctx.fill(); ctx.stroke();
+    ctx.moveTo(0, -0.037);
+    ctx.lineTo(end * 0.88, -0.019);
+    ctx.lineTo(end, 0);
+    ctx.lineTo(end * 0.88, 0.019);
+    ctx.lineTo(0, 0.037);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#9b281e";
+    ctx.lineWidth = 0.013;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(end, 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#351c10";
+    ctx.lineWidth = 0.051;
+    ctx.beginPath();
+    ctx.moveTo(-rear / unit, 0);
+    ctx.lineTo(0, 0);
+    ctx.moveTo(-0.03, -0.225);
+    ctx.quadraticCurveTo(0.025, 0, -0.03, 0.225);
+    ctx.stroke();
+    ctx.fillStyle = "#a77b40";
+    ctx.lineWidth = 0.023;
+    ctx.beginPath();
+    ctx.arc(-rear / unit, 0, 0.054, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
-  hand("left"); hand("right");
+  hands.forEach(paint);
   ctx.restore();
 }

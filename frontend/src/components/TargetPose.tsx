@@ -155,12 +155,12 @@ function EngravingPose({
       </>}
 
       <g className="fitted-engraving" transform={`translate(${figureX} ${figureY}) scale(${figureScale})`}>
-      <EngravingFigure joints={joints} view={cameraView} facing={facing} />
-
+      <EngravingFigure joints={joints} view={cameraView} facing={facing}>
       {swordGrip && swordTip && (
         <SwordDiagram grip={swordGrip} tip={swordTip} handSpan={Math.hypot(joints.left_wrist[0] - joints.right_wrist[0], joints.left_wrist[1] - joints.right_wrist[1])} />
       )}
 
+      </EngravingFigure>
       {!thumbnail && <g className="machine-overlay">
         {EDGES.map(([a, b]) => {
           const pa = point(a), pb = point(b);

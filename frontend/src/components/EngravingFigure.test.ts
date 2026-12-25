@@ -25,6 +25,25 @@ describe("personalized frontal engraving", () => {
       expect(Math.abs(dx * Math.cos(angle) + dy * Math.sin(angle))).toBeLessThan(1e-8);
     }
   });
+  it("keeps the right fist toward the guard and both fists in front of the hilt", () => {
+    for (const pose of Object.values(POSE_PRESETS)) {
+      if (!pose.sword) continue;
+      for (const cameraView of ["front","side"] as const) for (const facing of ["left","right"] as const) {
+        const joints = engravingJoints(pose,cameraView,facing);
+        const {tip,grip} = pose.sword;
+        const dx = cameraView === "front" ? -((tip.z ?? 0)-(grip.z ?? 0))*90/80
+          : (tip.x-grip.x)*(facing === "right" ? 1 : -1);
+        const dy = grip.y-tip.y;
+        const x = joints.right_wrist[0]-joints.left_wrist[0];
+        const y = joints.right_wrist[1]-joints.left_wrist[1];
+        expect(dx*x+dy*y).toBeGreaterThan(0);
+        const html = renderToStaticMarkup(createElement(TargetPose, {
+          checkpoint: { id: "hand", title: "Grip", targetPose: pose, holdMs: 500 }, cameraView, facing,
+        }));
+        expect(html.split('class="target-sword"')[1].match(/viewBox="735 710 240 183"/g)).toHaveLength(2);
+      }
+    }
+  });
   it("keeps anatomical arm lengths and a shared grip across calibration and facing", () => {
     for (const preset of Object.values(POSE_PRESETS))
       for (const pose of [preset, retargetPose(preset, profile)])
