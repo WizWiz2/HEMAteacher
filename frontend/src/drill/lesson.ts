@@ -128,14 +128,22 @@ function nearerGuard(drill:Drill, features:Observation["smoothed"]) {
   return distance(0)<distance(drill.checkpoints.length-1);
 }
 
+function retry(s:Lesson,retryNote:string,viewHint?:CameraView):Lesson {
+  const retryReasons={...s.retryReasons,[retryNote]:(s.retryReasons[retryNote]??0)+1};
+  return {...enter(s,"retry",0),retries:s.retries+1,retryReasons,retryNote,viewHint};
+}
+
 export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
   if (s.stage==="summary" || (s.last!=null && o.timeMs<=s.last)) return s;
   const dt = s.last==null ? 0 : o.timeMs-s.last;
   const gap = dt > MAX_GAP_MS;
+  if (gap && s.stage==="cut" && s.runtime.motion?.phase==="moving") {
+    return retry(s,"Камера потеряла движение больше чем на 0,4 с. Вернись в Vom Tag.");
+  }
   // Never count a missing observation as a bad attempt. In particular,
   // re-arm from the guard rather than appending a return to a broken cut.
   if (s.stage==="cut" && o.issue && s.last!=null && !gap) return {...s,issue:o.issue};
-  if ((o.issue && s.stage!=="feedback" && s.stage!=="retry") || gap && s.stage==="cut") {
+  if ((o.issue && s.stage!=="feedback" && s.stage!=="retry" && s.stage!=="brief") || gap && s.stage==="cut") {
     const reset = resetCapture(s);
     return {...reset,issue:o.issue ?? "Пропали кадры. Вернись в Vom Tag."};
   }
@@ -159,9 +167,24 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
   if (s.stage==="guard") {
     const back=nearerGuard(drill,o.smoothed);
     if(o.inspection) o.inspection.nearerGuard=back;
-    const r = stepDrill(s.runtime,drill,{...sample,mode:"poses",features:o.smoothed,enoughSamples:o.enough && back});
+    // A compact guard can sit directly by the shoulder in profile.
+    // Only extend the rear bound, for re-arming with both hands visible.
+    const f=o.smoothed, guard=drill.checkpoints[0];
+    const compact=drill.id==="zwerchhau" && o.view==="side" && f && f.hand_center_x>=0 && f.hand_center_x<.26 &&
+      Math.abs(f.hand_center_y-(f.left_shoulder_y+f.right_shoulder_y)/2)<.25 && f.hand_distance<.45;
+    const target=compact ? {...drill,checkpoints:[{...guard,featureTolerances:{
+      ...guard.featureTolerances,hand_center_x:.74}},...drill.checkpoints.slice(1)]} : drill;
+    const r = stepDrill(s.runtime,target,{...sample,mode:"poses",features:o.smoothed,enoughSamples:o.enough && back});
     if (r.checkpointIndex===0) return {...next,runtime:{...r,waitingForChange:o.enough && !back}};
     return enter(next,"cut",0,stepDrill(ready(),drill,{...sample,mode:"motion",features:o.features,enoughSamples:true}));
+  }
+  // The user can move out of the guard during the second stability
+  // check. Never arm on the held finish and then score the recovery.
+  if (o.view==="side" && s.runtime.motion?.phase==="position" && o.features &&
+      o.features.action_hand_x > .55 && o.features.action_hand_y > o.features.nose_y &&
+      (!Number.isFinite(o.features.hand_center_x) || !nearerGuard(drill,o.features))) {
+    if(o.inspection) o.inspection.why="Выход до команды. Вернись в Vom Tag.";
+    return enter(next,"guard",0);
   }
   const r = stepDrill(s.runtime,drill,{...sample,mode:"motion",features:o.features,enoughSamples:true});
   if(o.inspection && r.motion) {
@@ -181,9 +204,10 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
     // problems. Only a classified movement takes a slot in the series.
     const retryNote=viewHint==="front" ? "Похоже, ты шагаешь к камере. Выбери «Спереди» или встань боком." :
       viewHint==="side" ? "Похоже, ты шагаешь поперёк кадра. Выбери «Сбоку» или встань лицом к камере." :
+      o.view==="side" && checks.some(c=>c.label==="Смена ног" && c.status==="adjust") ?
+        "Камера не подтвердила смену ног. В начале левая впереди, в конце правая. Покажи обе стопы." :
       r.motion?.message??"Не удалось выделить удар.";
-    const retryReasons={...s.retryReasons,[retryNote]:(s.retryReasons[retryNote]??0)+1};
-    return {...enter(next,"retry",0),retries:s.retries+1,retryReasons,retryNote,viewHint};
+    return retry(next,retryNote,viewHint);
   }
   if (r.motion?.phase==="position" && next.elapsed>2500) return enter(next,"guard",0);
   return {...next,runtime:r};

@@ -34,7 +34,8 @@ function finishWindow(samples: Sample[], start: Sample[], view: MotionView) {
       (s.features?.action_hand_y ?? NaN) - y - dy)).sort((a,b) => a-b);
     const jitter = spread[Math.floor(.8 * w.length)];
     if (!(jitter < .105)) continue;
-    const score = (initial * split(w) < 0 ? 1 : 0) + Math.min(travel, .7) - 3 * jitter;
+    const bothHands=view==="side" && Number.isFinite(value(w,"hand_center_x")) && Number.isFinite(value(w,"hand_center_y"));
+    const score = (bothHands ? .5 : 0) + (initial * split(w) < 0 ? 1 : 0) + Math.min(travel, .7) - 3 * jitter;
     if (score > bestScore) { bestScore = score; best = w; }
   }
   return best;
@@ -43,7 +44,7 @@ function finishWindow(samples: Sample[], start: Sample[], view: MotionView) {
 export function checkStrike(id: string, view: MotionView, samples: Sample[]): StrikeCheck[] {
   if (!id.endsWith("hau")) return [];
   const unknown = (label: string, cue: string): StrikeCheck => ({label, status: "unknown", cue});
-  const lost = samples.some((s,i) => !s.features || (i && s.timeMs - samples[i-1].timeMs > 250));
+  const lost = samples.some((s,i) => !s.features || (i && s.timeMs - samples[i-1].timeMs > (id==="zwerchhau" && view==="side" ? 300 : 250)));
   if (lost || samples.length < 6) return [unknown("Отслеживание", "Покажи кисти и обе стопы на протяжении удара.")];
   const start = samples.filter((s, i) => i < 3 || s.timeMs <= samples[0].timeMs + 210);
   const end = finishWindow(samples, start, view);
@@ -119,4 +120,36 @@ export function suggestedView(samples: Sample[], view: MotionView): MotionView |
   if (view==="side" && Math.max(Math.abs(x0),Math.abs(x1))<.5 && y0>.12 && y1<-.12) return "front";
   if (view==="front" && x0*x1<0 && Math.min(Math.abs(x0),Math.abs(x1))>.55 &&
       Math.max(Math.abs(y0),Math.abs(y1))<.12) return "side";
+}
+
+// In profile the far wrist is often hidden until extension. For a guided
+// high cut, compare the lift and the held height against the actual films.
+// This is evidence about the body only. Never infer edge or blade direction.
+export function sideHighCut(samples: Sample[], model: import("./motionRecognition").RecognitionModel,
+  inspection?:import("../diagnostics/bridge").Inspection) {
+  if (samples.length<8 || samples.some((s,i)=>!s.features || (i && s.timeMs-samples[i-1].timeMs>300))) return false;
+  const start=samples.filter(s=>s.timeMs-samples[0].timeMs<=220);
+  const end=samples.filter(s=>samples.at(-1)!.timeMs-s.timeMs<=220);
+  const a=(key:string)=>value(start,key), b=(key:string)=>value(end,key);
+  const travel=b("root_x")*b("torso_px")/a("torso_px")-a("root_x");
+  const level=b("hand_center_y")-b("nose_y");
+  const reach=b("hand_center_x")-(b("left_shoulder_x")+b("right_shoulder_x"))/2;
+  const before=a("left_ankle_x")-a("right_ankle_x"), after=b("right_ankle_x")-b("left_ankle_x");
+  const closed=samples.some(s=>Math.abs(s.features!.left_ankle_x-s.features!.right_ankle_x)<.25);
+  const height=samples.map(s=>s.features!.action_hand_y);
+  const peak=Math.max(...height.slice(2).map((_,i)=>[...height.slice(i,i+3)].sort((x,y)=>x-y)[1]));
+  const finishHeight=b("action_hand_y"), drop=peak-finishHeight;
+  // RMS error in torso lengths. Compare peak, end and descent, so
+  // a vertical cut that started higher is not judged on its end alone.
+  const scores=model.templates.filter(t=>t.body==="reference").map(t=>{
+    const y=t.seq.map(row=>row[1]??NaN);
+    const top=Math.max(...y), finish=y.at(-1)!;
+    return {id:t.drill,error:Math.hypot(top-peak,finish-finishHeight,top-finish-drop)/Math.sqrt(3)};
+  }).sort((x,y)=>x.error-y.error);
+  if(inspection) inspection.sideHighCut={travel,level,reach,before,after,closed,peak,finishHeight,drop,scores};
+  return Number.isFinite(travel) && scores.length>=2 && scores[0].id==="zwerchhau" && scores[0].error<.15 &&
+    scores[1].error-scores[0].error>.05 && height.every(Number.isFinite) &&
+    a("action_hand_y")<a("nose_y") && b("hand_center_y")-a("action_hand_y")>.25 &&
+    b("hand_center_x")-a("action_hand_x")>.15 && reach>.49 && level>0 &&
+    travel>.45 && closed && before>.25 && after>.35;
 }

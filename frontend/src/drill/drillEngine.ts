@@ -49,7 +49,14 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
   const prev = runtime.previousHands;
   const wrists = strike && checkpoint.targetPose?.frame
     ? ["left_wrist_x","left_wrist_y","right_wrist_x","right_wrist_y"].map(k => event.features?.[k] ?? NaN) : undefined;
-  const moved = !strike || (hands && (!prev || (wrists && runtime.previousWrists
+  // In profile the last two Zwerchhau frames have almost identical
+  // wrists. If the passing step is already complete, control is a hold.
+  const control = drill.id==="zwerchhau" && event.cameraView==="side" &&
+    checkpoint.targetPose?.frame && runtime.checkpointIndex===drill.checkpoints.length-1 &&
+    !!event.features && event.features.right_ankle_x-event.features.left_ankle_x >= .7 &&
+    event.features.hand_center_y >= event.features.nose_y-.12 &&
+    event.features.hand_center_x-(event.features.left_shoulder_x+event.features.right_shoulder_x)/2 > .49;
+  const moved = control || !strike || (hands && (!prev || (wrists && runtime.previousWrists
     ? advancedWrists(drill, runtime.checkpointIndex, runtime.previousWrists, wrists)
     : Math.hypot(hands[0] - prev[0], hands[1] - prev[1]) >= .05)));
   const matched = matchCheckpoint(

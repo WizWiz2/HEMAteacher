@@ -9,7 +9,7 @@ import {filmTime} from "../components/LessonFilm";
 import {clipFeatures} from "./motionTraining";
 import {adaptDrillForCameraView} from "./cameraView";
 import {beats,withReferencePhases} from "./referencePhases";
-import {suggestedView} from "./strikeChecks";
+import {sideHighCut,suggestedView} from "./strikeChecks";
 import {changeProjection,assistance,forLesson,repeatCuts,resetCapture,revisit,recommend,skipPhase,startLesson,stepLesson} from "./lesson";
 
 const refs=withReferenceWeapons(clips as unknown as ReferenceSet);
@@ -64,7 +64,9 @@ describe("guided master cuts",()=>{
     expect(r.tick(0,200).stage).toBe("phase");
     expect(r.tick(0,300).stage).toBe("brief");
     r.tick(0,25000,"Стопы вне кадра");
-    expect(r.s.stage).toBe("brief");
+    expect(r.s.stage).toBe("phase");
+    expect(r.s.index).toBe(1);
+    expect(r.s.marks[0]).toBe("passed");
     r.tick(0,2600);
     for(const [ms,level] of [[1200,1],[3100,2],[5200,3],[10100,4]]) {
       r.tick(0,ms);
@@ -271,4 +273,55 @@ describe("demonstration through the camera pipeline",()=>{
       }
     },15000);
   }
+});
+
+describe("side-view Zwerchhau",()=>{
+  it("requires a completed step to hold control without moving the wrists again",()=>{
+    const r=session("zwerchhau");
+    r.tick(0,2600);
+    r.tick(1,2600);
+    r.tick(2,2600);
+    expect(r.tick(2,900).stage).toBe("phase");
+    const f=liveFeatures(r.drill.checkpoints[2].targetPose!.landmarks);
+    Object.assign(f,{left_ankle_x:-.45,right_ankle_x:.45});
+    for(let n=0;n<12;n++) r.s=stepLesson(r.s,r.drill,{timeMs:(r.s.last??50000)+50,features:f,smoothed:f,enough:true,view:"side"});
+    expect(r.s.marks[3]).toBe("passed");
+    expect(r.s.attempts).toHaveLength(0);
+  });
+
+  it("does not arm on an extension during the stability check",()=>{
+    const r=session("zwerchhau");
+    r.s=repeatCuts(r.s);
+    r.tick(0,450);
+    expect(r.s.runtime.motion?.phase).toBe("position");
+    expect(r.tick(3,1000).stage).toBe("guard");
+  });
+
+  it("returns a gap during movement as an ungraded retry",()=>{
+    const r=session("zwerchhau");
+    r.s=repeatCuts(r.s);
+    r.tick(0,1100);
+    r.s={...r.s,runtime:{...r.s.runtime,motion:{...r.s.runtime.motion!,phase:"moving"}}};
+    r.tick(0,500,"Камера потеряла корпус");
+    expect(r.s.stage).toBe("retry");
+    expect(r.s.retries).toBe(1);
+    expect(r.s.attempts).toHaveLength(0);
+    expect(r.tick(3,3300).stage).toBe("guard");
+  });
+
+  it("resolves a high finish only with visible reach, forward passage and a distinct lift",()=>{
+    const model=session("zwerchhau").drill.recognition!;
+    const body=Array.from({length:16},(_,i)=>{
+      const u=Math.min(1,Math.max(0,(i-3)/8)), x=.3+.5*u,y=1+.5*u;
+      return {timeMs:i*100,features:{action_hand_y:y,action_hand_x:x,root_x:u,torso_px:100,
+        nose_y:1.3,left_shoulder_x:.1,right_shoulder_x:-.1,left_ankle_x:.4-.8*u,right_ankle_x:-.4+.8*u,
+        hand_center_y:u===1?y:NaN,hand_center_x:u===1?x:NaN}};
+    });
+    expect(sideHighCut(body,model)).toBe(true);
+    for(const override of [{root_x:0},{hand_center_y:NaN},{hand_center_x:.4},{right_ankle_x:-.4}])
+      expect(sideHighCut(body.map(s=>({...s,features:{...s.features,...override}})),model)).toBe(false);
+    const overhead=body.map((s,i)=>i>=7 && i<10?{...s,features:{...s.features,action_hand_y:1.85}}:s);
+    expect(sideHighCut(overhead,model)).toBe(false);
+    expect(sideHighCut(body.filter((_,i)=>i<6||i>8),model)).toBe(false);
+  });
 });

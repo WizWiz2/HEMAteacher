@@ -213,7 +213,7 @@ export type Decision =
   | { kind: "accepted"; distance: number; similarity: number; slow: boolean; tempo: number }
   | { kind: "other"; drill: string }
   /** complete: the selected drill was nearest, within the accept distance and its whole path was there (ambiguous only). */
-  | { kind: "unknown"; complete?: boolean; incomplete?: "path" | "stance" };
+  | { kind: "unknown"; highPair?: boolean; complete?: boolean; incomplete?: "path" | "stance" };
 
 /** Final / starting foot spacing (medians of the first and last 5 observed frames); NaN without ankles. */
 export function endStanceRatio(samples: TimedFeatures[]): number {
@@ -274,5 +274,8 @@ export function decide(selected: string, samples: TimedFeatures[], m: Recognitio
     return { kind: "accepted", distance: own, similarity: Math.round(Math.max(0, Math.min(100, similarity))), slow: tempo > 1.6, tempo };
   }
   if (r.best !== selected && r.bestDistance <= accept(r.best) && own >= r.bestDistance * m.margin) return { kind: "other", drill: r.best };
-  return { kind: "unknown", incomplete, complete: r.best === selected && own <= accept(selected) && pathRatio >= COMPLETE_PATH_RATIO };
+  const highPair = m.view==="side" && selected==="zwerchhau" && !incomplete &&
+    own<=accept(selected) && [r.best,r.runnerUp].includes("scheitelhau") &&
+    [r.best,r.runnerUp].includes(selected);
+  return { kind: "unknown", ...(highPair ? {highPair} : {}), incomplete, complete: r.best === selected && own <= accept(selected) && pathRatio >= COMPLETE_PATH_RATIO };
 }

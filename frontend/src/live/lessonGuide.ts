@@ -7,6 +7,11 @@ import type { LiveSample } from "./useLivePose";
 export function frameIssue(sample:LiveSample,cut:boolean) {
   const framing=cut ? sample.motionFraming??sample.framing : sample.framing;
   if(!framing.ready) return framing.message;
+  // A collapsed torso sometimes still reports high landmark visibility.
+  // Do not feed a false below-hip hand and inverted head to the classifier.
+  const f=sample.features;
+  if (sample.cameraView==="side" && f && ((f.left_shoulder_y??NaN)+(f.right_shoulder_y??NaN))/2 < .35)
+    return "Камера потеряла корпус. Вернись в стойку.";
   const seen=(k:string)=>{
     const p=sample.raw.landmarks[k];
     return p && p.visibility>=.42 && p.x>=0 && p.y>=0 && p.x<=1 && p.y<=1;

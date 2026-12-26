@@ -1,4 +1,4 @@
-import { checkStrike, checkHint } from "./strikeChecks";
+import { checkStrike, checkHint, sideHighCut } from "./strikeChecks";
 import patternsData from './motionPatterns.json';
 import modelData from './motionModel.json';
 import frontPatternsData from './motionPatterns.front.json';
@@ -28,6 +28,7 @@ export interface MotionAttempt {
   awaitMove?: boolean;
   /** The previous settled segment may still continue before the retry timeout. */
   pendingReason?: string;
+  highPairAt?: number;
   tempo?: number;
   /** Settle time at which the selected drill's whole movement was already observed (ambiguous, kept open): the tempo
    *  of a later acceptance is measured up to here, so the continuation (e.g. the return) does not count as slowness. */
@@ -136,10 +137,15 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     // Require sustained hand travel, not a foot shuffle or a noisy frame.
     const handDelta=(a:number[],b:number[])=>Math.hypot(a[0]-b[0],a[1]-b[1]);
     const recent=preRoll.find(f=>timeMs-f.timeMs<=300) ?? attempt.last!;
-    const waiting=goal ? handDelta(vector,attempt.baseline!)<.12 ||
+    // A small adjustment of a compact guard without a step is not
+    // the beginning of a passing cut. Keep the pre-roll for the lift.
+    const adjusting=goal && view==="side" && id==="zwerchhau" &&
+      handDelta(vector,attempt.baseline!)<.3 &&
+      Math.abs((features?.root_x??NaN)-(recent.features?.root_x??NaN))<.09;
+    const waiting=goal ? adjusting || handDelta(vector,attempt.baseline!)<.12 ||
       handDelta(attempt.last!.vector,attempt.baseline!)<.12 || handDelta(vector,recent.vector)<.07
       : distance(vector,attempt.baseline!)<.045;
-    if(inspection) inspection.onset={waiting,vector,baseline:attempt.baseline,
+    if(inspection) inspection.onset={waiting,adjusting,vector,baseline:attempt.baseline,
       displacement:goal?handDelta(vector,attempt.baseline!):distance(vector,attempt.baseline!),min:goal ? .12 : .045,
       previous:handDelta(attempt.last!.vector,attempt.baseline!),recent:handDelta(vector,recent.vector),recentMin:goal ? .07 : undefined};
     if(inspection) inspection.why=waiting?"Жду выхода из стойки":"Зафиксировано начало движения";
@@ -209,10 +215,26 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
       inspection.why=decision.kind==="accepted"?"Распознано":decision.kind==="other"?"Ближе к "+decision.drill:
         decision.incomplete==="path"?"Траектория слишком короткая":decision.incomplete==="stance"?"Стойка не завершена":"Нет уверенного совпадения";
     }
+    // A near tie during extension needs a real held finish. Do not
+    // carry candidates across another movement or a long pause.
+    const highPairAt=decision.kind==="unknown" && decision.highPair ? timeMs : attempt.highPairAt;
     // A tentative split must never penalise an unfinished stroke.
     if(turn>=0 && decision.kind!=="accepted") {
       if(inspection) inspection.why="Проверка разворота · "+inspection.why+". Жду продолжения";
-      return {...runtime,motion:{...attempt,samples,last:sample,lastTurn:timeMs,settledSince,quietSince}};
+      return {...runtime,motion:{...attempt,samples,last:sample,lastTurn:timeMs,highPairAt,settledSince,quietSince}};
+    }
+    // Only resolve an uncertain high-cut pair on a settled side view.
+    // Never override another classified cut, a short path or a turn.
+    if (decision.kind==="unknown" && !decision.incomplete && settled && view==="side" &&
+        id==="zwerchhau" && goal && highPairAt!=null && timeMs-highPairAt<=400 && sideHighCut(outbound,model,inspection)) {
+      const message="Высокий выход и проходной шаг зачтены. Направление клинка сбоку не проверено.";
+      if (inspection) {
+        inspection.classifierDecision=decision;
+        inspection.decision={kind:"accepted",basis:"sideHighCut"};
+        inspection.why=message;
+      }
+      return {...runtime,state:"completed",checkpointIndex:count-1,finishedAt:timeMs,validSince:null,match:null,
+        motion:{...attempt,phase:"passed",samples:outbound,last:end,message,outcome:"recognized",feedback:[message]}};
     }
     if(decision.kind==='accepted') {
       // The frontal projection can make a return look like a new cut. Use
