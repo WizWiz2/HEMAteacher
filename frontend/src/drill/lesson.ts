@@ -202,10 +202,14 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
     if (o.inspection) o.inspection.viewHint=viewHint;
     // Missing endpoints and low-confidence segments are acquisition
     // problems. Only a classified movement takes a slot in the series.
+    const correction=checks.find(c=>c.status==="adjust");
+    const step=checks.find(c=>c.label==="Смена ног");
+    const lead=checks.find(c=>c.label==="Ведущая нога");
     const retryNote=viewHint==="front" ? "Похоже, ты шагаешь к камере. Выбери «Спереди» или встань боком." :
       viewHint==="side" ? "Похоже, ты шагаешь поперёк кадра. Выбери «Сбоку» или встань лицом к камере." :
-      o.view==="side" && checks.some(c=>c.label==="Смена ног" && c.status==="adjust") ?
-        "Камера не подтвердила смену ног. В начале левая впереди, в конце правая. Покажи обе стопы." :
+      correction ? correction.cue :
+      lead ? lead.cue :
+      o.view==="side" && step?.status==="unknown" ? step.cue :
       r.motion?.message??"Не удалось выделить удар.";
     return retry(next,retryNote,viewHint);
   }

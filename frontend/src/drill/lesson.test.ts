@@ -6,7 +6,8 @@ import { LiveSampleProcessor } from "../live/sampleProcessor";
 import { frameIssue, guide } from "../live/lessonGuide";
 import clips from "../follow/referenceClips.json";
 import {filmTime} from "../components/LessonFilm";
-import {clipFeatures} from "./motionTraining";
+import {decide,prepareSequence} from "./motionRecognition";
+import {clipFeatures,rawFrames} from "./motionTraining";
 import {adaptDrillForCameraView} from "./cameraView";
 import {beats,withReferencePhases} from "./referencePhases";
 import {sideHighCut,suggestedView} from "./strikeChecks";
@@ -323,5 +324,48 @@ describe("side-view Zwerchhau",()=>{
     const overhead=body.map((s,i)=>i>=7 && i<10?{...s,features:{...s.features,action_hand_y:1.85}}:s);
     expect(sideHighCut(overhead,model)).toBe(false);
     expect(sideHighCut(body.filter((_,i)=>i<6||i>8),model)).toBe(false);
+  });
+});
+
+describe("profile recognition with occlusions",()=>{
+  it("recovers a crossing with reversed ankle labels without validating the lead",()=>{
+    const {names,clips}=loadMotionFixture();
+    const clip=clips.find(c=>c.id==="main/zornhau/tall_slim_male_beginner")!;
+    const r=session("zornhau"), processor=new LiveSampleProcessor();
+    r.s=repeatCuts(r.s);
+    for(const raw of rawFrames(clip,names)) {
+      const l=raw.landmarks;
+      [l.left_ankle,l.right_ankle]=[l.right_ankle,l.left_ankle];
+      const f=processor.process(raw,"right","full_body","side",100,true);
+      r.s=stepLesson(r.s,r.drill,{timeMs:f.timeMs,features:f.features,smoothed:f.smoothed,
+        enough:f.enough,view:"side",issue:frameIssue(f,r.s.stage==="cut")});
+      if(r.s.stage==="feedback" || r.s.stage==="retry") break;
+    }
+    expect(r.s.attempts).toHaveLength(1);
+    expect(r.s.attempts[0].ok).toBe(true);
+    expect(r.s.attempts[0].note).toContain("Шаг виден");
+    expect(guide(r.s,r.drill,"side").title).toContain("с оговоркой");
+    expect(r.s.attempts[0].checks.at(-1)).toMatchObject({label:"Ведущая нога",status:"unknown"});
+  });
+
+  it("withholds a call when distances are close and the finish hides the grip",()=>{
+    const m=session("zornhau").drill.recognition!;
+    const frames=Array.from({length:30},(_,i)=>({timeMs:i*40,features:{
+      action_hand_x:i/30,action_hand_y:1,left_ankle_x:.5-i/30,right_ankle_x:i/30-.5
+    }}));
+    const seq=prepareSequence(frames,m.pathScales,m.points)!;
+    const template=(drill:string,channel:number,offset:number)=>({
+      drill,body:"synthetic",durationMs:1200,level:"master",
+      seq:seq.map(row=>row.map((v,i)=>i===channel?v+offset:v))
+    });
+    const model={...m,typicalPath:undefined,templates:[
+      template("zornhau",1,.1),template("schielhau",1,.108)
+    ]};
+    expect(decide("zornhau",frames,model)).toMatchObject({kind:"unknown",hiddenGrip:true});
+    expect(decide("schielhau",frames,model).kind).toBe("unknown");
+    const high={...model,templates:[template("zwerchhau",1,.1),template("scheitelhau",1,.102)]};
+    expect(decide("zwerchhau",frames,high)).toMatchObject({kind:"unknown",hiddenGrip:true,highPair:true});
+    const visible=frames.map(s=>({...s,features:{...s.features,hand_center_y:s.features.action_hand_y}}));
+    expect(decide("zornhau",visible,model).kind).toBe("accepted");
   });
 });

@@ -213,7 +213,7 @@ export type Decision =
   | { kind: "accepted"; distance: number; similarity: number; slow: boolean; tempo: number }
   | { kind: "other"; drill: string }
   /** complete: the selected drill was nearest, within the accept distance and its whole path was there (ambiguous only). */
-  | { kind: "unknown"; highPair?: boolean; complete?: boolean; incomplete?: "path" | "stance" };
+  | { kind: "unknown"; hiddenGrip?: boolean; leadCandidate?: boolean; highPair?: boolean; complete?: boolean; incomplete?: "path" | "stance" };
 
 /** Final / starting foot spacing (medians of the first and last 5 observed frames); NaN without ankles. */
 export function endStanceRatio(samples: TimedFeatures[]): number {
@@ -260,11 +260,17 @@ export function decide(selected: string, samples: TimedFeatures[], m: Recognitio
   const pathRatio = typical ? sequencePath(seq!,m.pathScales)/typical : NaN;
   const incomplete = pathRatio < (matchesDemo ? COMPLETE_PATH_RATIO : m.minPathRatio?.[selected] ?? 0) ? "path" as const
     : endStanceRatio(samples) < (m.minEndStance?.[selected] ?? 0) ? "stance" as const : undefined;
+  // A single wrist can still describe a distinctive stroke. When the
+  // grip is hidden throughout the finish, require a margin on both
+  // distances before either crediting a cut or calling it another one.
+  const hiddenGrip=m.view==="side" && !!m.cutEnds?.[selected] &&
+    samples.every(s=>samples.at(-1)!.timeMs-s.timeMs>200 || !finite(s.features?.hand_center_y));
+  const margin=hiddenGrip ? m.margin*m.margin : m.margin;
   if(inspection) inspection.classifier={selected,best:r.best,distances:r.distances,own,rival,
-    maxDistance:accept(selected),margin:m.margin,requiredRival:own*m.margin,pathRatio,
+    maxDistance:accept(selected),hiddenGrip,margin,requiredRival:own*margin,pathRatio,
     requiredPathRatio:matchesDemo?COMPLETE_PATH_RATIO:m.minPathRatio?.[selected]??0,
     reference:!!matchesDemo,incomplete};
-  if (r.best === selected && own <= accept(selected) && rival >= own * m.margin && !incomplete) {
+  if (r.best === selected && own <= accept(selected) && rival >= own * margin && !incomplete) {
     const durationMs = activeDurationMs(tempoSamples, m.pathScales);
     const tempo = m.typicalMs[selected] ? durationMs / m.typicalMs[selected] : 1;
     const masters = m.templates.filter(t => t.drill === selected && t.level === "master");
@@ -273,9 +279,14 @@ export function decide(selected: string, samples: TimedFeatures[], m: Recognitio
     if (tempo > 1.4) similarity -= Math.min(20, 25 * (tempo - 1.4));
     return { kind: "accepted", distance: own, similarity: Math.round(Math.max(0, Math.min(100, similarity))), slow: tempo > 1.6, tempo };
   }
-  if (r.best !== selected && r.bestDistance <= accept(r.best) && own >= r.bestDistance * m.margin) return { kind: "other", drill: r.best };
+  if (r.best !== selected && r.bestDistance <= accept(r.best) && own >= r.bestDistance * margin) return { kind: "other", drill: r.best };
   const highPair = m.view==="side" && selected==="zwerchhau" && !incomplete &&
     own<=accept(selected) && [r.best,r.runnerUp].includes("scheitelhau") &&
     [r.best,r.runnerUp].includes(selected);
-  return { kind: "unknown", ...(highPair ? {highPair} : {}), incomplete, complete: r.best === selected && own <= accept(selected) && pathRatio >= COMPLETE_PATH_RATIO };
+  const leadCandidate=m.view==="side" && !!m.cutEnds?.[selected] && !incomplete &&
+    r.best===selected && (selected!=="zwerchhau" || r.runnerUp==="scheitelhau");
+  // A turn may briefly hide one hand. Retain the candidate for the next
+  // settle, which must independently verify both wrists before credit.
+  return { kind: "unknown", ...(hiddenGrip ? {hiddenGrip} : {}),
+    ...(leadCandidate ? {leadCandidate} : {}), ...(highPair ? {highPair} : {}), incomplete, complete: r.best === selected && own <= accept(selected) && pathRatio >= COMPLETE_PATH_RATIO };
 }

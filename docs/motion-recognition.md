@@ -2,6 +2,16 @@
 
 Applies to the nine continuous drills: Zornhau, Scheitelhau, Krumphau, Zwerchhau, Schielhau, advance, retreat, and passing step forward/backward. guards-basic is a pose-hold drill and is unchanged; see "Limitations".
 
+## Guided master cuts in profile
+
+The lesson compares the whole movement first. If the second wrist is hidden throughout the final 200 ms, both a positive identification and an “other drill” verdict require a wider separation (the model margin squared). A near tie between high cuts can still be reconsidered when both wrists reappear at a held finish.
+
+A visible passing step and identification of the leading foot are separate observations. For an uncertain, complete cut whose closest match is the selected drill, a sustained opposite ankle order can trigger one additional comparison. It requires forward travel, a continuous crossing, a stable finish and successful hand checks. The alternate comparison swaps the two ankle tracks for the entire attempt and preserves the originals for feedback. No recovery runs on a tentative turn, an already classified other drill, or a fragmented crossing.
+
+For Zwerchhau, the extra comparison is restricted to a Zwerchhau/Scheitelhau pair. If the aligned path still favours Scheitelhau, only a distinctive high exit within the selected template distance can earn qualified credit. This counts toward the series. The camera cannot verify the blade direction or which leg led. The trace records the original classifier, the alternate comparison in `leadRecovery`, and the final decision. A retry without a verdict does not spend an attempt.
+
+The step observation also appears in follow-along feedback. Standalone footwork, stances and frontal recognition keep their own rules.
+
 ## What changed
 
 - **Discriminative acceptance.** Every finished attempt is matched against the templates of all nine drills; strikes and footwork share one candidate pool. The selected drill is accepted only if all three hold:

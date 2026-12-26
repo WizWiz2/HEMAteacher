@@ -14,6 +14,32 @@ function value(samples: Sample[], key: string) {
   return v.length >= Math.max(3, samples.length * .7) ? v[Math.floor(v.length / 2)] : NaN;
 }
 
+// In profile the tracker may label a whole pass in reverse. Keep the
+// anatomical lead unverified even if the camera clearly saw a crossing.
+// A label flip in a wide stance, a shuffle or a camera gap is insufficient.
+export function reversePass(samples: Sample[]) {
+  if (samples.length < 8 || samples.some((s,i)=>!s.features ||
+    (i && s.timeMs-samples[i-1].timeMs>250))) return false;
+  const first=samples[0].timeMs, last=samples.at(-1)!.timeMs;
+  if (last-first < 450) return false;
+  const start=samples.filter(s=>s.timeMs-first<=220);
+  const end=samples.filter(s=>last-s.timeMs<=220);
+  const a=(k:string)=>value(start,k), b=(k:string)=>value(end,k);
+  const scale=b("torso_px")/a("torso_px");
+  const travel=b("root_x")*scale-a("root_x");
+  const before=a("right_ankle_x")-a("left_ankle_x");
+  const after=b("left_ankle_x")-b("right_ankle_x");
+  if (!(before>.25 && after>.35 && travel>.45 && Number.isFinite(travel))) return false;
+  const gap=samples.map(s=>s.features!.right_ankle_x-s.features!.left_ankle_x);
+  if (!gap.every(Number.isFinite) || !gap.some(x=>Math.abs(x)<.25)) return false;
+  // Require an approach to the crossing on at least two frames. Reject
+  // discontinuous relabelling, or a second crossing during recovery.
+  return gap.filter(x=>Math.abs(x)<.45).length>=2 &&
+    !gap.some((x,i)=>i && (Math.abs(x-gap[i-1])>.8 || x-gap[i-1]>.45));
+}
+
+export const leadCue="Шаг виден. Проверь, что в начале впереди левая нога, а в конце правая.";
+
 // The counter may include a return to guard. Look for a held position away
 // from guard, preferring one after the step. The farthest wrist can be the windup.
 function finishWindow(samples: Sample[], start: Sample[], view: MotionView) {
@@ -94,6 +120,14 @@ export function checkStrike(id: string, view: MotionView, samples: Sample[]): St
   const axis = view === "front" ? "y" : "x", sign = view === "front" ? -1 : 1;
   const before = sign * (a("right_ankle_" + axis) - a("left_ankle_" + axis));
   const after = sign * (b("right_ankle_" + axis) - b("left_ankle_" + axis));
+  if (view==="side" && before>.10 && after<-.10) {
+    if (reversePass(samples.filter(s=>s.timeMs<=end.at(-1)!.timeMs))) {
+      checks.push({label:"Смена ног",status:"pass",cue:""},unknown("Ведущая нога",leadCue));
+    } else {
+      checks.push(unknown("Смена ног","Камера не различила порядок стоп. Покажи шаг целиком."));
+    }
+    return checks;
+  }
   const step = Math.min(-before, after);
   const visible = view === "side" || Math.min(Math.abs(before), Math.abs(after)) > .10;
   add("Смена ног", visible ? step : NaN, step > .10, "Начни с левой ногой впереди и вынеси правую вперёд с ударом.",
@@ -102,7 +136,8 @@ export function checkStrike(id: string, view: MotionView, samples: Sample[]): St
 }
 
 export function checkHint(rows: StrikeCheck[]) {
-  return (rows.find(c => c.status === "adjust") ?? rows.find(c => c.status === "unknown"))?.cue;
+  return (rows.find(c => c.status === "adjust") ?? rows.find(c=>c.label==="Ведущая нога") ??
+    rows.find(c => c.status === "unknown"))?.cue;
 }
 
 // A passing step towards the lens reverses the vertical ankle order

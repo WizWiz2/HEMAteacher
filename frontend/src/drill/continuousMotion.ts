@@ -1,4 +1,4 @@
-import { checkStrike, checkHint, sideHighCut } from "./strikeChecks";
+import { checkStrike, checkHint, sideHighCut, reversePass, leadCue } from "./strikeChecks";
 import patternsData from './motionPatterns.json';
 import modelData from './motionModel.json';
 import frontPatternsData from './motionPatterns.front.json';
@@ -92,6 +92,36 @@ function outboundEnd(samples:MotionSample[],goal:number[],baseline:number[],last
   if(!before) return -1;
   const dot=end.vector.reduce((v,x,i)=>v+(x-before.vector[i])*(now.vector[i]-x),0);
   return dot<0 ? best : -1;
+}
+
+// A side-on crossing can be clear while anatomical lead is ambiguous.
+// Try a single consistent permutation for the entire segment. Preserve the
+// original samples for assessment. Never flip individual noisy frames.
+function reviewPass(id:string, samples:MotionSample[], model:RecognitionModel,
+  inspection?:import("../diagnostics/bridge").Inspection) {
+  if (!reversePass(samples)) return;
+  const checks=checkStrike(id,"side",samples);
+  if (!checks.some(c=>c.label==="Ведущая нога") ||
+      checks.some(c=>c.status!=="pass" && c.label!=="Ведущая нога" && c.label!=="Исходная стойка")) return;
+  const aligned=samples.map(s=>{
+    const f=s.features!;
+    return {timeMs:s.timeMs,features:{...f,left_ankle_x:f.right_ankle_x,right_ankle_x:f.left_ankle_x,
+      left_ankle_y:f.right_ankle_y,right_ankle_y:f.left_ankle_y}};
+  });
+  const frames=resampleTimed(aligned,1000/30);
+  const detail:import("../diagnostics/bridge").Inspection={};
+  const result=decide(id,frames,model,frames,detail);
+  if (inspection) inspection.leadRecovery={result,classifier:detail.classifier};
+  if (result.kind==="accepted") return leadCue;
+  // The two high cuts overlap in profile. Credit only the observable
+  // high exit if the original whole path favoured this pair, the selected
+  // template is in range after alignment, and the lift is distinctive.
+  if (id!=="zwerchhau" || (result.kind==="other" ? result.drill!=="scheitelhau" : result.incomplete) ||
+      !sideHighCut(aligned,model,inspection)) return;
+  const seq=prepareSequence(frames,model.pathScales,model.points);
+  const own=seq && recognize(seq,model,model.templates.filter(t=>t.drill===id));
+  if (own && own.bestDistance<=(model.acceptByDrill?.[id]??model.acceptDistance))
+    return leadCue+" Зачтён высокий выход. Клинок не проверен.";
 }
 
 export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number,
@@ -223,6 +253,19 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
       if(inspection) inspection.why="Проверка разворота · "+inspection.why+". Жду продолжения";
       return {...runtime,motion:{...attempt,samples,last:sample,lastTurn:timeMs,highPairAt,settledSince,quietSince}};
     }
+    if (settled && goal && view==="side" && decision.kind==="unknown" && !decision.incomplete &&
+        decision.leadCandidate) {
+      const message=reviewPass(id,outbound,model,inspection);
+      if (message) {
+        if (inspection) {
+          inspection.classifierDecision=decision;
+          inspection.decision={kind:"accepted",basis:"passWithUnverifiedLead"};
+          inspection.why=message;
+        }
+        return {...runtime,state:"completed",checkpointIndex:count-1,finishedAt:timeMs,validSince:null,match:null,
+          motion:{...attempt,phase:"passed",samples:outbound,last:end,message,outcome:"recognized",feedback:[message]}};
+      }
+    }
     // Only resolve an uncertain high-cut pair on a settled side view.
     // Never override another classified cut, a short path or a turn.
     if (decision.kind==="unknown" && !decision.incomplete && settled && view==="side" &&
@@ -279,6 +322,7 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     // burst; a strike stopped short or an ambiguous movement waits for more movement.
     const pendingReason=decision.incomplete==="path" ? "Камера увидела слишком короткую траекторию. Заверши движение и задержись." :
       decision.incomplete==="stance" ? "Камера не увидела завершения шага. Покажи обе стопы." :
+      decision.hiddenGrip ? "Покажи обе кисти на финише. Слегка развернись к камере и повтори." :
       decision.complete ? "Два образца слишком похожи. Попробуй другой ракурс." :
       "Движение видно, но нет уверенного совпадения. Проверь ракурс и повтори.";
     return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason,samples,last:sample,quietSince,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};

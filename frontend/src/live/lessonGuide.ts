@@ -37,6 +37,10 @@ export function guide(s:Lesson,drill:Drill,view:CameraView) {
     line:s.retryNote??"Камера не смогла выделить удар. Задержись в конце на полсекунды.",
     speech:s.viewHint==="front"?"Шаг к камере? Выбери спереди.":s.viewHint==="side"?"Шаг поперёк кадра? Выбери сбоку.":s.retryNote?.split(/[.!?]/)[0]??"Повтори удар.",good:false,
   };
+  if(s.stage==="feedback" && result?.ok && result.checks.some(c=>c.label==="Ведущая нога" && c.status==="unknown")) return {
+    title:"Удар "+s.attempts.length+" · зачтён с оговоркой",
+    line:result.note,good:true,speech:"Зачтено. Проверь, что правая нога вышла вперёд.",
+  };
   if(s.stage==="feedback" && result) return {
     title:"Удар "+s.attempts.length+" · "+(result.ok?"зачтён":"похож на другой удар"),
     line:result.note,good:result.ok,

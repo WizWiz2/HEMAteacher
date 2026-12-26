@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkHint, checkStrike } from "./strikeChecks";
+import { checkHint, checkStrike, reversePass } from "./strikeChecks";
 
 function cut(overrides: Record<string, number> = {}, fps = 30) {
   return Array.from({length: Math.floor(fps * 1.6)}, (_, i) => {
@@ -52,5 +52,37 @@ describe("camera observations", () => {
       expect(checkStrike("scheitelhau", "side", list).map(c=>c.status)).toEqual(["unknown"]);
     }
     expect(checkStrike("advance", "front", samples)).toEqual([]);
+  });
+});
+
+describe("side-view passing step",()=>{
+  function reversed() {
+    return cut({hand_center_x:.82,action_hand_x:.8}).map(({timeMs,features:f})=>({
+      timeMs,features:{...f,left_ankle_x:f.right_ankle_x,right_ankle_x:f.left_ankle_x,
+        root_x:2+f.right_ankle_x,torso_px:100},
+    }));
+  }
+
+  it.each(["zornhau","schielhau","scheitelhau","krumphau","zwerchhau"])(
+    "%s distinguishes a visible crossing from verified lead",id=>{
+      const rows=checkStrike(id,"side",reversed());
+      expect(rows.slice(-2)).toMatchObject([
+        {label:"Смена ног",status:"pass"},{label:"Ведущая нога",status:"unknown"}
+      ]);
+      expect(checkStrike(id,"front",reversed()).some(c=>c.label==="Ведущая нога")).toBe(false);
+    });
+
+  it("rejects jumps, foot shuffles, scale changes, gaps and missing data",()=>{
+    const body=reversed();
+    const jump=body.map(s=>{
+      const x=s.timeMs<500?.5:-.5;
+      return {...s,features:{...s.features,left_ankle_x:-x,right_ankle_x:x}};
+    });
+    expect(checkStrike("zwerchhau","side",jump).at(-1)?.status).toBe("unknown");
+    for(const samples of [jump,body.filter(s=>s.timeMs<350||s.timeMs>650),
+      body.map(s=>({...s,features:{...s.features,root_x:2}})),
+      body.map(s=>({...s,features:{...s.features,torso_px:200/s.features.root_x}})),
+      body.map((s,i)=>i===15?{...s,features:{...s.features,left_ankle_x:NaN}}:s)])
+      expect(reversePass(samples)).toBe(false);
   });
 });
