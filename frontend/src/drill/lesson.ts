@@ -6,8 +6,9 @@ import type { CameraView } from "../live/normalize";
 
 export const CUT_COUNT = 3;
 export const BRIEF_MS = 1700;
+export const RETRY_MS = 3000;
 export const RESULT_MS = 4200;
-export type Stage = "phase" | "brief" | "guard" | "cut" | "feedback" | "summary";
+export type Stage = "phase" | "brief" | "guard" | "cut" | "retry" | "feedback" | "summary";
 type Mark = "passed" | "skipped";
 type Attempt = { ok: boolean; note: string };
 export interface Lesson {
@@ -17,6 +18,9 @@ export interface Lesson {
   tries: number[];
   reviewed: number[];
   attempts: Attempt[];
+  retries: number;
+  retryNote?: string;
+  cutsOnly: boolean;
   elapsed: number;
   last?: number;
   issue?: string;
@@ -36,7 +40,7 @@ function ready(index = 0): DrillRuntime {
 }
 export function startLesson(drill: Drill): Lesson {
   return {stage:"phase",reviewed:[],index:0,marks:drill.checkpoints.map(()=>undefined),
-    tries:drill.checkpoints.map(()=>1),attempts:[],elapsed:0,runtime:ready(),review:false};
+    tries:drill.checkpoints.map(()=>1),attempts:[],retries:0,cutsOnly:false,elapsed:0,runtime:ready(),review:false};
 }
 
 // A brief stop is useful at the boundaries. In transit only sample the
@@ -47,7 +51,11 @@ export function forLesson(drill: Drill): Drill {
 }
 
 function enter(s:Lesson, stage:Stage, index = s.index, runtime = ready()): Lesson {
-  return {...s,stage,index,elapsed:0,last:undefined,issue:undefined,runtime};
+  return {...s,stage,index,elapsed:0,last:undefined,issue:undefined,retryNote:undefined,runtime};
+}
+
+export function repeatCuts(s:Lesson): Lesson {
+  return {...enter(s,"guard",0),attempts:[],retries:0,review:false,cutsOnly:s.marks.every(m=>m===undefined)};
 }
 
 export function revisit(s:Lesson, index:number, review = s.review): Lesson {
@@ -79,7 +87,7 @@ export function skipPhase(s:Lesson): Lesson {
 }
 
 export function resetCapture(s:Lesson): Lesson {
-  if (s.stage==="cut") return enter(s,"guard",0);
+  if (s.stage==="cut" || s.stage==="retry") return enter(s,"guard",0);
   return {...s,last:undefined,issue:undefined,
     runtime:{...s.runtime,validSince:null,lastPoseMs:undefined,match:null,waitingForChange:false}};
 }
@@ -114,12 +122,13 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
   // Never count a missing observation as a bad attempt. In particular,
   // re-arm from the guard rather than appending a return to a broken cut.
   if (s.stage==="cut" && o.issue && s.last!=null && !gap) return {...s,issue:o.issue};
-  if ((o.issue && s.stage!=="feedback") || gap && s.stage==="cut") {
+  if ((o.issue && s.stage!=="feedback" && s.stage!=="retry") || gap && s.stage==="cut") {
     const reset = resetCapture(s);
     return {...reset,issue:o.issue ?? "Пропали кадры. Вернись в Vom Tag."};
   }
   const next = {...s,issue:undefined,last:o.timeMs,elapsed:s.elapsed+(gap?0:dt)};
   if (s.stage==="brief") return next.elapsed>=BRIEF_MS ? advance(next) : next;
+  if (s.stage==="retry") return next.elapsed>=RETRY_MS ? enter(next,"guard",0) : next;
   if (s.stage==="feedback") {
     if (next.elapsed<RESULT_MS) return next;
     return s.attempts.length>=CUT_COUNT ? finish(next) : enter(next,"guard",0);
@@ -143,13 +152,17 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
   const r = stepDrill(s.runtime,drill,{...sample,mode:"motion",features:o.features,enoughSamples:true});
   if (r.state==="completed" || r.state==="failed") {
     if (r.motion?.outcome==="tracking_lost") return {...enter(next,"guard",0),issue:"Потерял движение. Вернись в Vom Tag."};
-    return record(next,r);
+    if (r.motion?.outcome==="recognized" || r.motion?.outcome==="other_drill") return record(next,r);
+    // Missing endpoints and low-confidence segments are acquisition
+    // problems. Only a classified movement takes a slot in the series.
+    return {...enter(next,"retry",0),retries:s.retries+1,retryNote:r.motion?.message};
   }
   if (r.motion?.phase==="position" && next.elapsed>2500) return enter(next,"guard",0);
   return {...next,runtime:r};
 }
 
 export function recommend(s:Lesson) {
+  if (s.cutsOnly) return null;
   const skip = s.marks.findIndex(m=>m!=="passed");
   if (skip>=0) return skip;
   const pending=s.tries.map((count,i)=>s.reviewed.includes(i)?0:count);

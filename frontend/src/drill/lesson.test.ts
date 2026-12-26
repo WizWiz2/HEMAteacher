@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {loadDrills,loadMotionFixture} from "../../test-fixtures/loadFixture.mjs";
+import {loadDrills,loadFollowRecording,loadMotionFixture} from "../../test-fixtures/loadFixture.mjs";
 import {liveFeatures} from "../live/features";
 import {withReferenceWeapons,poseAt,type ReferenceSet} from "../follow/reference";
 import { LiveSampleProcessor } from "../live/sampleProcessor";
@@ -9,7 +9,7 @@ import {filmTime} from "../components/LessonFilm";
 import {clipFeatures} from "./motionTraining";
 import {adaptDrillForCameraView} from "./cameraView";
 import {beats,withReferencePhases} from "./referencePhases";
-import {assistance,forLesson,resetCapture,revisit,recommend,skipPhase,startLesson,stepLesson} from "./lesson";
+import {assistance,forLesson,repeatCuts,resetCapture,revisit,recommend,skipPhase,startLesson,stepLesson} from "./lesson";
 
 const refs=withReferenceWeapons(clips as unknown as ReferenceSet);
 const strikes=loadDrills().filter(d=>d.category==="meisterhau");
@@ -94,6 +94,81 @@ describe("guided master cuts",()=>{
     expect(recommend(r.s)).toBe(1);
   });
 
+  it("retries a timeout in the same slot and allows a fresh series without losing phases",()=>{
+    const r=session();
+    r.drill.checkpoints.forEach((_,i)=>r.tick(i,2600));
+    r.tick(0,1000);
+    expect(r.s.runtime.motion?.phase).toBe("armed");
+    // The attempt clock can run out even when frames keep arriving.
+    r.s={...r.s,runtime:{...r.s.runtime,state:"running",startedAt:r.s.last!-10001,
+      motion:{...r.s.runtime.motion!,phase:"moving"}}};
+    expect(r.tick(0).stage).toBe("retry");
+    expect(guide(r.s,r.drill,"side").title).toContain("сохранена");
+    expect(r.s.attempts).toHaveLength(0);
+    expect(r.s.retries).toBe(1);
+    r.tick(3,3400);
+    expect(r.s.stage).toBe("guard");
+    expect(r.cut().attempts[0].ok).toBe(true);
+    r.s=repeatCuts(r.s);
+    expect(r.s.attempts).toHaveLength(0);
+    expect(r.s.marks).toEqual(Array(4).fill("passed"));
+    expect(r.s.retries).toBe(0);
+    expect(r.s.stage).toBe("guard");
+  });
+
+  it("starts a series without grading phases and holds the demo at the end of the cut",()=>{
+    const r=session();
+    r.s=repeatCuts(r.s);
+    expect(r.s.stage).toBe("guard");
+    expect(recommend(r.s)).toBeNull();
+    expect(r.s.marks.every(m=>m===undefined)).toBe(true);
+    const move=refs.clips["side:zornhau"].moveMs;
+    expect(filmTime(6000,4000,move,"zornhau",undefined,false,true)).toBe(move[1]);
+  });
+
+  it("stays armed during a foot shuffle, gentle sway and a single wrist spike",()=>{
+    const r=session();
+    r.s=repeatCuts(r.s);
+    r.tick(0,1200);
+    const base=liveFeatures(r.drill.checkpoints[0].targetPose!.landmarks);
+    for(let i=0;i<250;i++){
+      const features={...base,left_ankle_x:base.left_ankle_x!+.12*Math.sin(i/5),
+        action_hand_x:base.action_hand_x!+(i===120?.3:.08*Math.sin(i/10))};
+      r.s=stepLesson(r.s,r.drill,{timeMs:r.s.last!+50,features,smoothed:features,enough:true,view:"side"});
+      expect(r.s.runtime.motion?.phase).toBe("armed");
+    }
+  });
+
+  it("keeps the same attempt after an unclassifiable wrist excursion",()=>{
+    const r=session();
+    r.s=repeatCuts(r.s);
+    r.tick(0,1200);
+    const features=liveFeatures(r.drill.checkpoints[0].targetPose!.landmarks);
+    features.action_hand_x=features.action_hand_x!+.22;
+    for(let i=0;i<50 && r.s.stage==="cut";i++) {
+      r.s=stepLesson(r.s,r.drill,{timeMs:r.s.last!+50,features,smoothed:features,enough:true,view:"side"});
+    }
+    expect(r.s.stage).toBe("retry");
+    expect(r.s.attempts).toHaveLength(0);
+  });
+
+  it("recognizes compact frontal Zornhau recordings during the finish, before the return",()=>{
+    for (const suffix of ["","-2","-3"]) {
+      const r=session("zornhau","front");
+      r.s=repeatCuts(r.s);
+      const hits:number[]=[];
+      for(const f of loadFollowRecording("follow-live-zornhau-short-slim-front"+suffix)) {
+        const features=f.features as Record<string,number>|null;
+        const before=r.s.attempts.length;
+        r.s=stepLesson(r.s,r.drill,{timeMs:f.timeMs,features,smoothed:features,
+          enough:!!features,view:"front",issue:features?undefined:"Нет кадра"});
+        if(r.s.attempts.length>before && r.s.attempts.at(-1)?.ok) hits.push(f.timeMs);
+      }
+      expect(hits.some(t=>t>=12900 && t<=14600 || t>=20700 && t<=22800),suffix).toBe(true);
+      expect(hits.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
   it("keeps a short camera dropout separate from an interrupted attempt",()=>{
     const r=session();
     r.drill.checkpoints.forEach(()=>{r.s=skipPhase(r.s);});
@@ -123,13 +198,15 @@ describe("demonstration through the camera pipeline",()=>{
   for(const view of ["front","side"] as const) for(const {id} of strikes) {
     it(view+" "+id+" distinguishes a whole cut from a partial cut and other strikes",()=>{
       const clip=refs.clips[view+":"+id];
-      function replay(selected:string, fraction:number) {
+      function replay(selected:string, fraction:number, period=33, hold=Infinity, preroll=false) {
         const processor=new LiveSampleProcessor();
         const r=session(selected,view);
         r.drill.checkpoints.forEach(()=>{r.s=skipPhase(r.s);});
         const [from,to]=clip.moveMs;
-        for(let timeMs=0;timeMs<3400;timeMs+=33) {
-          const pose=poseAt(refs,clip,Math.min(from+(to-from)*fraction,Math.max(0,timeMs-750)));
+        for(let timeMs=0;timeMs<4800;timeMs+=period) {
+          const t=timeMs-1800, duration=to-from;
+          const pos=Math.max(0,Math.min(duration*fraction,t,duration+hold-(t-duration)*.95));
+          const pose=poseAt(refs,clip,preroll?Math.min(to,Math.max(0,timeMs-750)):from+pos);
           const landmarks=Object.fromEntries(refs.joints.map(k=>[k,{x:.42+.18*pose[k][0],y:.58+.18*pose[k][1],z:0,visibility:1}]));
           const frame=processor.process({width:1000,height:1000,timestampMs:timeMs,landmarks},"right","full_body",view,100,true);
           const issue=frameIssue(frame,r.s.stage==="cut");
@@ -138,10 +215,15 @@ describe("demonstration through the camera pipeline",()=>{
         }
         return r.s.attempts[0];
       }
-      expect(replay(id,1)?.ok).toBe(true);
+      for(const period of [33,100]) for(const hold of [Infinity,120,0]) {
+        expect.soft(replay(id,1,period,hold)?.ok,period+" ms/frame, hold "+hold).toBe(true);
+      }
+      expect(replay(id,1,33,Infinity,true)?.ok).toBe(true);
       expect(replay(id,.5)?.ok).not.toBe(true);
+      expect(replay(id,.5,33,0)?.ok).not.toBe(true);
       for(const other of strikes.filter(d=>d.id!==id)) {
         expect(replay(other.id,1)?.ok,other.id).not.toBe(true);
+        expect(replay(other.id,1,33,0)?.ok,other.id+" quick return").not.toBe(true);
       }
     },15000);
   }

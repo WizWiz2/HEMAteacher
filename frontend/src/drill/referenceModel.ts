@@ -12,7 +12,7 @@ export function referenceModel(refs: ReferenceSet, view:MotionView) {
   const byView=cache.get(refs)??{};
   if (byView[view]) return byView[view];
   const base=recognitionModel(view);
-  const model:RecognitionModel={...base,templates:base.templates.slice(),finishLean:{}};
+  const model:RecognitionModel={...base,templates:base.templates.slice(),finishLean:{},cutEnds:{},view};
   for (const drill of strikes) {
     const clip=refs.clips[referenceKey(view,drill)];
     const [from,to]=clip.moveMs;
@@ -30,7 +30,10 @@ export function referenceModel(refs: ReferenceSet, view:MotionView) {
       const f=processor.process({width:1000,height:1000,timestampMs:timeMs,landmarks},"right","full_body",view);
       if(timeMs>=from-200 && f.features) samples.push({timeMs,features:f.features});
     }
-    model.finishLean![drill]=samples.at(-1)?.features?.torso_angle??0;
+    const finish=samples.at(-1)?.features;
+    if(!finish) continue;
+    model.finishLean![drill]=finish.torso_angle;
+    model.cutEnds![drill]=[finish.action_hand_x,finish.action_hand_y,finish.left_ankle_x,finish.right_ankle_x];
     const seq=prepareSequence(samples,model.pathScales,model.points);
     if(seq) model.templates.push({drill,body:"reference",level:"master",durationMs:to-from,seq});
   }

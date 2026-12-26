@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { assistance, BRIEF_MS, corrections, CUT_COUNT, finish, resetCapture, RESULT_MS, revisit, skipPhase, startLesson, stepLesson, type Lesson } from "../drill/lesson";
+import { assistance, BRIEF_MS, corrections, CUT_COUNT, finish, resetCapture, RETRY_MS, RESULT_MS, revisit, skipPhase, startLesson, stepLesson, type Lesson } from "../drill/lesson";
 import type { Drill } from "../drill/types";
 import type { ReferenceSet } from "../follow/reference";
 import { frameIssue, guide, useLessonVoice } from "../live/lessonGuide";
@@ -24,7 +24,7 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
   const [stale,setStale]=useState(false);
   const seen=useRef(0);
   const phase=s.stage==="phase",brief=s.stage==="brief",guard=s.stage==="guard";
-  const feedback=s.stage==="feedback",cut=s.stage==="cut";
+  const retry=s.stage==="retry",feedback=s.stage==="feedback",cut=s.stage==="cut";
   const cp=drill.checkpoints[s.index];
   const rawFacing=mirror && view==="side" ? facing==="right"?"left":"right" : facing;
   const live=useLivePose(rawFacing,sample=>{
@@ -74,11 +74,11 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
   const holding=(phase||guard) && s.runtime.validSince!=null;
   const checks=!lost && (phase||guard) ? corrections(s,view).filter(c=>c.ok||!holding).slice(0,4) : [];
   const progress=holding ? ((s.runtime.lastPoseMs??0)-s.runtime.validSince!)/cp.holdMs :
-    brief?s.elapsed/BRIEF_MS:feedback?s.elapsed/RESULT_MS:0;
+    brief?s.elapsed/BRIEF_MS:feedback?s.elapsed/RESULT_MS:retry?s.elapsed/RETRY_MS:0;
   const slowFilm=slow || (phase && level>=3);
   const announce=paused?"Пауза":issue??g.speech;
   const speechKey=lost?announce:[s.stage,s.index,s.tries[s.index],s.attempts.length,s.runtime.motion?.phase,
-    phase||guard ? level>=2?level:0 : cut&&s.runtime.motion?.phase==="moving"&&level>0?1:0].join("-");
+    phase||guard ? level>=2?level:0 : cut?g.speech:0].join("-");
   useLessonVoice(speechKey,announce,voice && (camera==="ready" || paused),!!issue,!lost && (brief || feedback && !!g.good));
 
   function again(){
@@ -90,7 +90,8 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
   }
   const stageTitle=phase||brief?"Фаза "+(s.index+1)+" из "+s.marks.length:
     "Удар "+(feedback?s.attempts.length:Math.min(CUT_COUNT,s.attempts.length+1))+" из "+CUT_COUNT;
-  const filmIndex=phase||brief?s.index:guard?0:undefined;
+  const strikeCue=cut && (s.runtime.motion?.phase==="armed" || s.runtime.motion?.phase==="moving");
+  const filmIndex=phase||brief?s.index:guard||retry||cut&&!strikeCue?0:undefined;
   const last=s.attempts.length===CUT_COUNT;
   return <main className={"lesson lesson-active"+(large?" lesson-large":"")}>
     <div className="lesson-top">
@@ -99,7 +100,7 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
       <button className="lesson-text" onClick={()=>setLarge(!large)}>{large?"Свернуть":"⛶ На весь экран"}</button>
     </div>
     <div className="lesson-track">
-      {drill.checkpoints.map((p,i)=><span key={p.id} className={s.marks[i]??((phase||brief)&&s.index===i?"now":"")}>
+      {!s.cutsOnly && drill.checkpoints.map((p,i)=><span key={p.id} className={s.marks[i]??((phase||brief)&&s.index===i?"now":"")}>
         {s.marks[i]==="passed"?"✓ ":s.marks[i]==="skipped"?"– ":(i+1)+" "}{p.title}</span>)}
       <span className={phase||brief?"":"now"}>Удары · {s.attempts.length}/{CUT_COUNT}</span>
     </div>
@@ -107,12 +108,13 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
       <h1>{paused?"Пауза":issue??g.title}</h1>
       <p>{paused?"Продолжи, когда будешь готов.":live.error??(issue? "Встань "+(view==="side"?"боком":"лицом")+" к камере в полный рост. Кисти и стопы должны быть видны.":g.line)}</p>
       {feedback && !lost && <small>{last?"Итоги":"Возврат в стойку"} через {Math.max(1,Math.ceil((RESULT_MS-s.elapsed)/1000))} с</small>}
-      {!lost && (holding||brief||feedback) && <progress value={Math.min(1,progress)} max={1} aria-label={holding?"Удержание":"Следующий этап"}/>}
+      {retry && !lost && <small>Вернись в Vom Tag и дождись команды «Удар».</small>}
+      {!lost && (holding||brief||feedback||retry) && <progress value={Math.min(1,progress)} max={1} aria-label={holding?"Удержание":"Следующий этап"}/>}
       {(live.error||stale) && <button onClick={restartCamera}>Повторить запуск</button>}
     </section>
     <section className="lesson-pair">
       <div className="lesson-demo">
-        <LessonFilm refs={refs} id={drill.id} view={view} facing={facing} mirrored={mirror} index={filmIndex}
+        <LessonFilm refs={refs} id={drill.id} view={view} facing={facing} mirrored={mirror} index={filmIndex} strikeCue={strikeCue}
           slow={slowFilm} paused={paused} replay={replay} title={filmIndex==null?drill.name:cp.title}/>
         <strong>{filmIndex===0?"Исходная позиция":filmIndex==null?"Удар целиком":slowFilm?"Переход медленно":"Переход"}</strong>
       </div>

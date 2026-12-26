@@ -4,7 +4,7 @@ import { checkStrike, checkHint, type StrikeCheck } from "../drill/strikeChecks"
 // brings the body back to where the previous repetition started is the return to guard and is not counted.
 // Similarity is the DTW distance to the selected drill's templates only (no competition between drills),
 // mapped to 0..100: the score is feedback on how close the movement is, never a verdict on which drill it was.
-import { activeDurationMs, dtwDistance, prepareSequence, sequencePath, type TimedFeatures } from "../drill/motionRecognition";
+import { resampleTimed, activeDurationMs, dtwDistance, prepareSequence, sequencePath, type TimedFeatures } from "../drill/motionRecognition";
 import { motionPatternFor, recognitionModel, type MotionView } from "../drill/continuousMotion";
 
 export interface FollowSample { timeMs: number; features: Record<string, number> | null }
@@ -156,28 +156,7 @@ export function scoreSegment(drill: string, samples: TimedFeatures[], view: Moti
   return { similarity: similarityScore(bestScore.d), distance: bestScore.d, tempo, hint, seq: bestScore.seq };
 }
 
-/** Linear re-sampling of feature samples onto a regular time grid (features missing on either side stay missing). */
-export function resampleTimed(samples: TimedFeatures[], stepMs: number): TimedFeatures[] {
-  if (samples.length < 2) return samples;
-  const t0 = samples[0].timeMs, t1 = samples.at(-1)!.timeMs;
-  const median = [...samples.slice(1).map((s, i) => s.timeMs - samples[i].timeMs)].sort((a, b) => a - b)[Math.floor((samples.length - 2) / 2)];
-  if (!(median > stepMs * 1.5)) return samples;
-  const out: TimedFeatures[] = [];
-  let k = 0;
-  for (let t = t0; t <= t1 + 1e-6; t += stepMs) {
-    while (k < samples.length - 2 && samples[k + 1].timeMs < t) k++;
-    const a = samples[k], b = samples[k + 1];
-    const r = b.timeMs > a.timeMs ? Math.min(1, Math.max(0, (t - a.timeMs) / (b.timeMs - a.timeMs))) : 0;
-    const fa = a.features, fb = b.features;
-    let features: Record<string, number> | undefined;
-    if (fa && fb) {
-      features = {};
-      for (const key of Object.keys(fa)) if (Number.isFinite(fa[key]) && Number.isFinite(fb[key])) features[key] = fa[key] + (fb[key] - fa[key]) * r;
-    } else features = r < 0.5 ? fa : fb;
-    out.push({ timeMs: Math.round(t), features });
-  }
-  return out;
-}
+export { resampleTimed } from "../drill/motionRecognition";
 
 interface Burst { startMs: number; baseline: number[]; samples: FollowSample[]; vectors: number[][]; far: number; /** Strikes: has reached the end-of-cut zone. */ cut: boolean; /** Strikes: has left the guard zone or travelled minExtentNoCut. */ left: boolean; dir?: { key: number; forward: number; backward: number }; /** Highest hand point so far (strikes). */ peak?: number; /** Stop already checked for an early credit (its settle start). */ stopChecked?: number }
 

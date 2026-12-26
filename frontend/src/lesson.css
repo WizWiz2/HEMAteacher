@@ -14,7 +14,6 @@
 .lesson-plan li {list-style:none;display:grid;grid-template-columns:2.35rem 1fr;column-gap:.8rem;font-size:.97rem;color:var(--ink-soft);line-height:1.4;}
 .lesson-plan li strong {color:var(--ink);font-size:1.09rem;}
 .lesson-plan li::before {content:counter(stage,upper-roman);counter-increment:stage;grid-row:1/span 2;align-self:center;text-align:center;font:700 1.5rem var(--title-font);color:var(--rubric);border-right:1px solid #79572b66;padding-right:.55rem;}
-.lesson-go {width:100%;font-size:1.18rem;}
 .lesson-plan .muted {font-size:.88rem;margin:.55rem 0 .95rem;}
 .lesson-plan .lesson-row {font-size:.95rem;}
 .lesson-screen,.lesson-demo {position:relative;min-width:0;min-height:0;display:flex;flex-direction:column;align-items:stretch;justify-content:center;border:3px double #886542;background:#ecd6ac url('/theme/parchment.webp') center/700px;background-blend-mode:soft-light;}

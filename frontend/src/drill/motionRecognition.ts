@@ -36,8 +36,33 @@ export interface RecognitionModel {
   /** Median active duration (activeDurationMs) of the training attempts per drill (for the tempo note). */
   typicalMs: Record<string, number>;
   templates: RecognitionTemplate[];
+  view?: "front" | "side";
+  cutEnds?: Record<string,number[]>;
   finishLean?: Record<string,number>;
 }
+/** Linear re-sampling of feature samples onto a regular time grid (features missing on either side stay missing). */
+export function resampleTimed(samples: TimedFeatures[], stepMs: number): TimedFeatures[] {
+  if (samples.length < 2) return samples;
+  const t0 = samples[0].timeMs, t1 = samples.at(-1)!.timeMs;
+  const median = [...samples.slice(1).map((s, i) => s.timeMs - samples[i].timeMs)].sort((a, b) => a - b)[Math.floor((samples.length - 2) / 2)];
+  if (!(median > stepMs * 1.5)) return samples;
+  const out: TimedFeatures[] = [];
+  let k = 0;
+  for (let t = t0; t <= t1 + 1e-6; t += stepMs) {
+    while (k < samples.length - 2 && samples[k + 1].timeMs < t) k++;
+    const a = samples[k], b = samples[k + 1];
+    const r = b.timeMs > a.timeMs ? Math.min(1, Math.max(0, (t - a.timeMs) / (b.timeMs - a.timeMs))) : 0;
+    const fa = a.features, fb = b.features;
+    let features: Record<string, number> | undefined;
+    if (fa && fb) {
+      features = {};
+      for (const key of Object.keys(fa)) if (Number.isFinite(fa[key]) && Number.isFinite(fb[key])) features[key] = fa[key] + (fb[key] - fa[key]) * r;
+    } else features = r < 0.5 ? fa : fb;
+    out.push({ timeMs: Math.round(t), features });
+  }
+  return out;
+}
+
 export interface TimedFeatures { timeMs: number; features?: Record<string, number> }
 export interface Recognition {
   distances: Record<string, number>; best: string; bestDistance: number; runnerUp: string; runnerUpDistance: number;
@@ -215,7 +240,23 @@ export function decide(selected: string, samples: TimedFeatures[], m: Recognitio
   // recordings. Only use its own length when it actually won the match.
   const demo = m.templates.find(t=>t.drill===selected && t.body==="reference");
   const matchesDemo = demo && r.best===selected && dtwDistance(seq!,demo.seq,m)===own;
-  const typical = matchesDemo ? sequencePath(demo.seq,m.pathScales) : m.typicalPath?.[selected];
+  let typical = matchesDemo ? sequencePath(demo.seq,m.pathScales) : m.typicalPath?.[selected];
+  // A compact frontal cut can have a shorter full path than the median
+  // of all bodies. Use the winning recording's length only when the hand
+  // actually traversed its guard-to-finish line in the right direction.
+  if (m.view==="front" && m.cutEnds?.[selected] && !matchesDemo && typical && r.best===selected && rival>=own*1.5) {
+    const winner=m.templates.find(t=>t.drill===selected && dtwDistance(seq!,t.seq,m)===own);
+    if (winner && [winner.seq[0],winner.seq.at(-1)!].every(row=>row[0]!=null && row[1]!=null)) {
+      const a=winner.seq[0], b=winner.seq.at(-1)!;
+      const first=seq![0], last=seq!.at(-1)!;
+      const dx=b[0]!-a[0]!, dy=b[1]!-a[1]!;
+      const along=(last[0]-first[0])*dx+(last[1]-first[1])*dy;
+      if (Math.hypot(dx,dy)>.2 && along>=.75*(dx*dx+dy*dy) &&
+          Math.hypot(first[0]-a[0]!,first[1]-a[1]!)<.15 &&
+          Math.hypot(last[0]-b[0]!,last[1]-b[1]!)<.15)
+        typical=Math.min(typical,sequencePath(winner.seq,m.pathScales));
+    }
+  }
   const pathRatio = typical ? sequencePath(seq!,m.pathScales)/typical : NaN;
   const incomplete = pathRatio < (matchesDemo ? COMPLETE_PATH_RATIO : m.minPathRatio?.[selected] ?? 0) ? "path" as const
     : endStanceRatio(samples) < (m.minEndStance?.[selected] ?? 0) ? "stance" as const : undefined;

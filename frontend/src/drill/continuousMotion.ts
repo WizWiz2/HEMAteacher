@@ -4,7 +4,7 @@ import modelData from './motionModel.json';
 import frontPatternsData from './motionPatterns.front.json';
 import frontModelData from './motionModel.front.json';
 import type { DrillRuntime } from './types';
-import { decide, prepareSequence, recognize, type RecognitionModel, type TimedFeatures } from './motionRecognition';
+import { decide, resampleTimed, prepareSequence, recognize, type RecognitionModel, type TimedFeatures } from './motionRecognition';
 
 interface Template { body: string; frames: number[][] }
 interface Pattern { features: string[]; minMs: number; maxMs: number; templates: Template[] }
@@ -16,6 +16,8 @@ export interface MotionAttempt {
   last?: MotionSample;
   samples: MotionSample[];
   settledSince?: number;
+  lastTurn?: number;
+  quietSince?: number;
   similarity?: number;
   stages?: number[];
   feedback?: string[];
@@ -70,27 +72,47 @@ export function trajectoryError(samples: MotionSample[], reference: number[][]):
   return costs[n][n]/n;
 }
 
+// A return can start before the settle timer fires. Try the outbound
+// portion alone only after a reversal close to the demonstrated finish.
+function outboundEnd(samples:MotionSample[],goal:number[],baseline:number[],lastTurn=0) {
+  const now=samples.at(-1)!;
+  if (now.timeMs-lastTurn<240) return -1;
+  let best=samples.length-1;
+  for (let i=best-1;i>=0 && now.timeMs-samples[i].timeMs<=360;i--) {
+    if(distance(samples[i].vector,goal)<=distance(samples[best].vector,goal)) best=i;
+  }
+  const end=samples[best];
+  if(best<5 || now.timeMs-end.timeMs<90 || end.timeMs<=lastTurn) return -1;
+  const error=distance(end.vector,goal);
+  if (error>distance(baseline,goal)*.55 || distance(now.vector,goal)-error<.055) return -1;
+  const before=samples.slice(0,best).reverse().find(f=>end.timeMs-f.timeMs>=200);
+  if(!before) return -1;
+  const dot=end.vector.reduce((v,x,i)=>v+(x-before.vector[i])*(now.vector[i]-x),0);
+  return dot<0 ? best : -1;
+}
+
 export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number,
   features: Record<string,number> | null, enough: boolean, count: number, view: MotionView = 'side', model: RecognitionModel = models[view]): DrillRuntime {
   const pattern=motionPatternFor(id,view)!;
   let attempt=runtime.motion ?? {phase:'position' as const,message:'Прими исходную позицию',samples:[]};
   if(attempt.phase==='failed' || attempt.phase==='passed')return runtime;
-  const fail=(message:string):DrillRuntime=>({...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
-    motion:{...attempt,phase:'failed',message,outcome:message.includes('Камера') || message.includes('кадров') || message.includes('перескочила') ? 'tracking_lost' : 'incomplete'}});
+  const fail=(message:string,outcome:'tracking_lost'|'incomplete'='incomplete'):DrillRuntime=>({...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
+    motion:{...attempt,phase:'failed',message,outcome}});
   if(attempt.last && timeMs<=attempt.last.timeMs)return runtime;
   const vector=pattern.features.map(name=>features?.[name] ?? NaN);
   if(!enough || !vector.every(Number.isFinite)) {
-    if(attempt.phase==='moving' && attempt.last && timeMs-attempt.last.timeMs>MAX_GAP_MS)return fail('Камера потеряла движение. Повтори попытку');
+    if(attempt.phase==='moving' && attempt.last && timeMs-attempt.last.timeMs>MAX_GAP_MS)return fail('Камера потеряла движение. Повтори попытку','tracking_lost');
     return {...runtime,validSince:null,motion:attempt.phase==='moving'?{...attempt,message:'Покажи камере руки и стопы'}:{phase:'position',samples:[],message:'Покажи камере руки и стопы'}};
   }
   if(attempt.last && timeMs-attempt.last.timeMs>MAX_GAP_MS) {
-    if(attempt.phase==='moving')return fail('Слишком большой разрыв кадров. Повтори попытку');
+    if(attempt.phase==='moving')return fail('Слишком большой разрыв кадров. Повтори попытку','tracking_lost');
     attempt={phase:'position',message:'Прими исходную позицию',samples:[]};
   }
   const sample={timeMs,vector,features:features ?? undefined};
   // Frontal ankles can cross or swap in projection. For a cut, use the
   // visible hand for stillness, keeping feet in the recognition features.
   const frontStrike = view === 'front' && id.endsWith('hau');
+  const goal=model.cutEnds?.[id];
   const stillDistance = (a: number[], b: number[]) =>
     frontStrike ? distance(a.slice(0, 2), b.slice(0, 2)) : distance(a, b);
   if(attempt.phase==='position') {
@@ -103,11 +125,18 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   if(attempt.phase==='armed') {
     // keep a short pre-roll: onset is detected only after the pose has left the baseline, but the movement's start
     // (windup, weight shift) belongs to the attempt for recognition.
-    const preRoll=[...attempt.samples.filter(s=>s.timeMs>=timeMs-PRE_ROLL_MS),attempt.last!].filter((s,i,a)=>a.indexOf(s)===i);
-    if(distance(vector,attempt.baseline!)<.045)return {...runtime,motion:{...attempt,last:sample,samples:preRoll}};
+    const windowMs=goal ? Math.max(450,4*(timeMs-attempt.last!.timeMs)) : PRE_ROLL_MS;
+    const preRoll=[...attempt.samples.filter(s=>s.timeMs>=timeMs-windowMs),attempt.last!];
+    // Require sustained hand travel, not a foot shuffle or a noisy frame.
+    const handDelta=(a:number[],b:number[])=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+    const recent=preRoll.find(f=>timeMs-f.timeMs<=300) ?? attempt.last!;
+    const waiting=goal ? handDelta(vector,attempt.baseline!)<.12 ||
+      handDelta(attempt.last!.vector,attempt.baseline!)<.12 || handDelta(vector,recent.vector)<.07
+      : distance(vector,attempt.baseline!)<.045;
+    if(waiting)return {...runtime,motion:{...attempt,last:sample,samples:preRoll}};
     // A landmark teleport (e.g. a left/right ankle swap) at onset, not a fast but real movement: bounded in torso
     // lengths per frame rather than by the template extent (a quick step moves the feet ~0.15 torso per frame).
-    if(distance(vector,attempt.last!.vector)>(id.endsWith('hau')?JUMP_HAND:JUMP_FEET) && timeMs-attempt.last!.timeMs<180)return fail('Поза резко перескочила. Повтори движение перед камерой');
+    if(distance(vector,attempt.last!.vector)>(id.endsWith('hau')?JUMP_HAND:JUMP_FEET) && timeMs-attempt.last!.timeMs<180)return fail('Поза резко перескочила. Повтори движение перед камерой','tracking_lost');
     attempt={...attempt,phase:'moving',message:'Двигайся без остановок',samples:[...preRoll,sample],last:sample};
     return {...runtime,state:'running',startedAt:attempt.samples[0].timeMs,validSince:null,checkpointIndex:1,motion:attempt};
   }
@@ -116,7 +145,7 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   const samples=[...attempt.samples,sample].slice(-600);
   // Estimate settling over a camera-time window: single-frame wrist jitter
   // must not keep an otherwise finished movement running indefinitely.
-  const anchor=samples.find(s=>s.timeMs>=timeMs-200) ?? attempt.last!;
+  const anchor=attempt.samples.find(s=>s.timeMs>=timeMs-200) ?? attempt.last!;
   const speed=stillDistance(vector,anchor.vector)/Math.max(1,timeMs-anchor.timeMs)*1000;
   const extent=extentOf(pattern);
   // Excursion prevents a frozen pose or an almost stationary wobble from being judged at all.
@@ -136,14 +165,29 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   const scaleRatio = (features?.torso_px ?? 1) / (start.features?.torso_px ?? 1);
   const stepped = view !== 'side' || id.endsWith('hau') || [0, 1].every(i =>
     direction * ((vector[4] + vector[i]) * scaleRatio - start.vector[4] - start.vector[i]) > .14);
-  const awaitMove=attempt.awaitMove===true && speed<1;
-  const canFinish=!awaitMove && stepped && crossed && movingFrames>=4 && excursion>Math.max(.08,extent*.45);
-  const settledSince=canFinish&&speed<.65?(attempt.settledSince??timeMs):undefined;
+  const awaitMove=attempt.awaitMove===true && speed<(goal ? .65 : 1);
+  const canFinish=stepped && crossed && movingFrames>=4 && excursion>Math.max(.08,extent*.45);
+  const quietSince=goal && speed<.65 ? (attempt.quietSince??timeMs) : undefined;
+  const settledSince=!awaitMove&&canFinish&&speed<.65?(attempt.settledSince??timeMs):undefined;
   const progressIndex=Math.max(runtime.checkpointIndex,excursion>extent*.6?Math.min(2,count-1):1);
-  if(settledSince!==undefined && timeMs-settledSince>=200 && timeMs-startedAt>=pattern.minMs) {
+  const settled=settledSince!==undefined && timeMs-settledSince>=200;
+  const turn=goal && canFinish && !settled ? outboundEnd(samples,goal,attempt.baseline!,attempt.lastTurn) : -1;
+  if((settled || turn>=0) && timeMs-startedAt>=pattern.minMs) {
     // Time-invariant, discriminative decision over the whole attempt (all drills compete).
-    const segment=samples as TimedFeatures[];
+    if (goal && settled && distance(vector,attempt.baseline!)<extent*.3)
+      return fail("Вижу возврат в стойку. Задержись в конце удара на полсекунды.");
+    const outbound=turn>=0 ? samples.slice(0,turn+1) : samples;
+    // Match the training cadence only after checking real frame gaps.
+    const frames=goal ? resampleTimed(outbound,1000/30) : outbound as TimedFeatures[];
+    // At a reversal the centred five-frame smoother would pull the
+    // endpoint back towards the windup. Extend that boundary by its
+    // radius, with no extra time or travel. Never pad the capture itself.
+    const end=outbound.at(-1)!;
+    const segment=turn>=0 ? [...frames,end,end] : frames;
     const decision=decide(id,segment,model,attempt.completeAt!==undefined?segment.filter(s=>s.timeMs<=attempt.completeAt!):segment);
+    // A tentative split must never penalise an unfinished stroke.
+    if(turn>=0 && decision.kind!=="accepted")
+      return {...runtime,motion:{...attempt,samples,last:sample,lastTurn:timeMs,settledSince,quietSince}};
     if(decision.kind==='accepted') {
       // The frontal projection can make a return look like a new cut. Use
       // the same trained templates and margin to check the opposite direction.
@@ -151,7 +195,7 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
         // A frozen wind-up can already resemble a full cut. The frontal
         // cut must also travel inward from the outside guard. Use the
         // settled median so a single swapped wrist cannot finish the cut.
-        const lastX = samples.filter(s => s.timeMs >= timeMs - 200).map(s => s.vector[0]).sort((a,b) => a-b);
+        const lastX = outbound.filter(s => s.timeMs >= outbound.at(-1)!.timeMs - (turn>=0?90:200)).map(s => s.vector[0]).sort((a,b) => a-b);
         const fromX = attempt.baseline![0], toX = lastX[Math.floor(lastX.length / 2)];
         const minTravel = id === 'zwerchhau' ? .22 : id === 'krumphau' ? .13 : 0;
         if (minTravel && Math.abs(fromX) > .2 && (fromX - toX) * Math.sign(fromX) < minTravel)
@@ -163,24 +207,29 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
         if (back && back.bestDistance * model.margin < decision.distance)
           return fail('Похоже на возврат в стойку. Начни удар из исходного положения');
       }
-      const feedback=motionFeedback(id,samples,pattern,view,model.finishLean?.[id]);
+      const feedback=motionFeedback(id,outbound,pattern,view,model.finishLean?.[id]);
       if(decision.slow) feedback.unshift(`Движение распознано, но выполнено слишком медленно (примерно в ${decision.tempo.toFixed(1)} раза дольше образцов). Попробуй выполнить его слитно, без пауз.`);
       return {...runtime,state:'completed',checkpointIndex:count-1,finishedAt:timeMs,validSince:null,match:null,
-        motion:{...attempt,phase:'passed',samples,last:sample,similarity:decision.similarity,tempo:decision.tempo,message:'Движение распознано',outcome:'recognized',feedback:feedback.slice(0,2)}};
+        motion:{...attempt,phase:'passed',samples:outbound,last:outbound.at(-1),similarity:decision.similarity,tempo:decision.tempo,message:'Движение распознано',outcome:'recognized',feedback:feedback.slice(0,2)}};
     }
-    if(decision.kind==='other') {
+    // A partial trajectory can be nearest to a different cut without
+    // completing that cut. Require its own completion check as well.
+    if(decision.kind==='other' && (!goal || decide(decision.drill,segment,model).kind==='accepted')) {
       return {...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
         motion:{...attempt,phase:'failed',samples,last:sample,lookedLike:decision.drill,outcome:'other_drill',
           message:`Похоже на ${DRILL_NAMES[decision.drill] ?? decision.drill}, а не ${DRILL_NAMES[id] ?? id}. Повтори выбранное движение`}};
     }
     if(distance(vector,attempt.baseline!)<extent*.3)return fail('Движение не удалось уверенно распознать. Повтори цельную попытку');
     // Not a recognisable whole movement yet (e.g. a pause mid-movement): keep the attempt open.
+    if(decision.kind==="other") return fail("Вижу только часть движения. Заверши удар и задержись на полсекунды.");
     const completeAt=attempt.completeAt ?? (decision.complete ? timeMs : undefined);
     // A step that has not yet come back into stance is re-checked at the next settle without requiring a new movement
     // burst; a strike stopped short or an ambiguous movement waits for more movement.
-    return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,samples,last:sample,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};
+    return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,samples,last:sample,quietSince,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};
   }
-  return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,samples,last:sample,settledSince,awaitMove,message:awaitMove?'Продолжай движение до конца':'Двигайся без остановок'}};
+  if(quietSince!=null && timeMs-quietSince>=1600)
+    return fail("Не удалось выделить полный удар. Вернись в стойку и повтори после команды.");
+  return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,samples,last:sample,settledSince,quietSince,awaitMove,message:awaitMove?'Продолжай движение до конца':'Двигайся без остановок'}};
 }
 
 /** Observable differences, separate from recognition; no claims about blade/edge. */

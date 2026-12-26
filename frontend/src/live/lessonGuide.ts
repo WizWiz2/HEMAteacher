@@ -27,17 +27,24 @@ export function guide(s:Lesson,drill:Drill,view:CameraView) {
     line:s.review?"Возвращаемся к итогам":next?"Дальше · "+next.title:"Теперь три слитных удара. Вернись в Vom Tag.",
     speech:s.review?"Зачтено":next?"Зачтено. Дальше.":"Фазы пройдены.", good:true,
   };
+  if(s.stage==="retry") return {
+    title:"Повтори удар · попытка сохранена",
+    line:s.retryNote??"Камера не смогла выделить удар. Задержись в конце на полсекунды.",
+    speech:"Ещё раз. В конце замри на полсекунды.",good:false,
+  };
   if(s.stage==="feedback" && result) return {
-    title:"Удар "+s.attempts.length+" · "+(result.ok?"распознан":"не распознан"),
+    title:"Удар "+s.attempts.length+" · "+(result.ok?"зачтён":"другой удар"),
     line:result.note,good:result.ok,
-    speech:(result.ok?"Зачтено. ":"Не распознано. ")+result.note.split(/[.!?]/)[0],
+    speech:(result.ok?"Зачтено. ":"Другой удар. ")+result.note.split(/[.!?]/)[0],
   };
   const level=assistance(s.elapsed);
   if(s.stage==="cut") {
     const armed=motion?.phase==="armed";
-    const message=armed ? "Выполни удар!" : motion?.phase==="moving" ? motion.message : "Замри в стойке";
-    return {title:message,line:armed?"Одним движением, без пауз.":"После удара ненадолго задержись в конце.",
-      speech:armed?"Удар!":motion?.phase==="moving" && level>=1 ? motion.message : "",good:armed};
+    const moving=motion?.phase==="moving";
+    const hold=moving && (s.last??0)-(s.runtime.startedAt??0)>=800;
+    return {title:armed?"Удар!":hold?"Зафиксируй конец удара":moving?"Заверши удар":"Замри в стойке",
+      line:"Задержись в конце на полсекунды. Дождись результата перед возвратом.",
+      speech:armed?"Удар!":hold?"Замри.":"",good:armed};
   }
   const guard=s.stage==="guard";
   const title=guard ? "Вернись в Vom Tag" : cp.title;

@@ -6,7 +6,7 @@ import { ReferenceStill, stillBounds } from "../components/ReferenceStill";
 import { LessonFilm } from "../components/LessonFilm";
 import { ReturnLink, Unavailable } from "../components/ReturnLink";
 import { adaptDrillForCameraView } from "../drill/cameraView";
-import { CUT_COUNT, forLesson, instruction, recommend, revisit, startLesson, type Lesson } from "../drill/lesson";
+import { CUT_COUNT, forLesson, instruction, recommend, repeatCuts, revisit, startLesson, type Lesson } from "../drill/lesson";
 import { withReferencePhases } from "../drill/referencePhases";
 import type { Drill } from "../drill/types";
 import { loadReferences, type ReferenceSet } from "../follow/reference";
@@ -60,9 +60,9 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
     return <main className="lesson stack">
       <div className="lesson-top"><ReturnLink group="meisterhau"/><span className="rubric">{name} · ИТОГИ</span></div>
       <section className="manuscript-panel lesson-results">
-        <h1>{complete?"Урок завершён":"Итоги занятия"}</h1>
+        <h1>{complete?(session.cutsOnly?"Серия завершена":"Урок завершён"):"Итоги занятия"}</h1>
         <div className="lesson-report">
-          <div><h2>Фазы · {passed} из {checkpoints.length}</h2>
+          <div><h2>{session.cutsOnly?"Фазы вне серии":<>Фазы · {passed} из {checkpoints.length}</>}</h2>
             {checkpoints.map((cp,i)=><div key={cp.id} className="lesson-line">
               <button className="lesson-text" onClick={()=>setSession(revisit(session,i,true))}>{cp.title} ↻</button>
               <strong className={session.marks[i]==="passed"?"accepted":""}>{session.marks[i]==="passed"
@@ -72,14 +72,16 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
           </div>
           <div><h2>Удары · {session.attempts.length ? hits+" из "+session.attempts.length : "без попыток"}</h2>
             {session.attempts.map((a,i)=><div key={i} className="lesson-note"><strong className={a.ok?"accepted":""}>
-              {i+1}. {a.ok?"Распознан":"Не распознан"}</strong> {a.note}</div>)}
-            {!session.attempts.length && <p>Камера ещё не проверяла слитное движение.</p>}
+              {i+1}. {a.ok?"Зачтён":"Другой удар"}</strong> {a.note}</div>)}
+            {session.retries>0 && <p>Без оценки · {session.retries}. Эти повторы не расходуют попытки.</p>}
+            {!session.attempts.length && !session.retries && <p>Камера ещё не проверяла слитное движение.</p>}
           </div>
         </div>
         <p>{weak!==null?"Стоит повторить фазу «"+checkpoints[weak].title+"».":
-          hits<CUT_COUNT?"Попробуй выполнить удар целиком с возвратом в стойку.":"Закрепи движение в серии с эталоном."}</p>
+          hits<CUT_COUNT?"Дождись команды «Удар». Задержись в конце удара на полсекунды.":"Закрепи движение в серии с эталоном."}</p>
         <div className="lesson-row">
           {weak!==null && <button onClick={()=>setSession(revisit(session,weak,true))}>Повторить фазу «{checkpoints[weak].title}»</button>}
+          <button onClick={()=>setSession(repeatCuts(session))}>Повторить три удара</button>
           <button className="ghost" onClick={()=>setSession(startLesson(drill))}>Повторить урок</button>
           <Link className="button" to={series}>Серия с эталоном →</Link>
           <button className="lesson-text" onClick={()=>{setSession(null);show();}}>К демонстрации</button>
@@ -117,9 +119,12 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
         </div> : <ol>
           <li><strong>Посмотри удар</strong>Выбери ракурс и темп. Можно изучить каждый переход отдельно.</li>
           <li><strong>Пройди по фазам</strong>Повторяй за мастером. После сигнала переходи к следующей позе.</li>
-          <li><strong>Сделай три удара</strong>Выполни их слитно, каждый раз возвращаясь в Vom Tag.</li>
+          <li><strong>Сделай три удара</strong>Бей по команде. В конце замри на полсекунды. После оценки вернись в Vom Tag.</li>
         </ol>}
-        <button className="lesson-go" onClick={()=>setSession(startLesson(drill))}>Начать разучивание →</button>
+        <div className="lesson-row">
+          <button onClick={()=>setSession(startLesson(drill))}>Начать разучивание →</button>
+          <button className="ghost" onClick={()=>setSession(repeatCuts(startLesson(drill)))}>Сразу три удара</button>
+        </div>
         <p className="muted">Понадобится камера. Встань в полный рост, чтобы были видны кисти и стопы.</p>
         <div className="lesson-row">
           <Link to={practice+"pose&pose=0"}>Только Vom Tag</Link>
