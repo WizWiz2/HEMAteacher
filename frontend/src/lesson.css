@@ -38,6 +38,9 @@
 .lesson-track .now {background:var(--rubric-dark);color:#fff3d5;}
 .lesson-track .passed {color:var(--green-ink);border-color:currentColor;}
 .lesson-track .skipped {color:var(--ink-soft);font-weight:400;}
+.lesson-angle {justify-content:center;gap:4px 10px;font-size:.96rem;}
+.lesson-angle button {min-height:34px;padding:4px 10px;}
+.lesson-angle button[aria-pressed=true] {box-shadow:inset 0 -3px var(--rubric);font-weight:700;}
 .lesson-command {text-align:center;display:grid;position:relative;gap:4px;align-content:center;min-height:106px;padding:10px 15px 14px;background:#fff2d773;color:var(--rubric-dark);border-block:1px solid #957149;}
 .lesson-command h1 {font:700 clamp(1.8rem,3vw,3.2rem)/1.04 var(--title-font);}
 .lesson-command p {font-size:clamp(1.1rem,1.56vw,1.57rem);color:var(--ink);}

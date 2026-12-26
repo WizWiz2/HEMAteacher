@@ -28,14 +28,14 @@ export function guide(s:Lesson,drill:Drill,view:CameraView) {
     speech:s.review?"Зачтено":next?"Зачтено. Дальше.":"Фазы пройдены.", good:true,
   };
   if(s.stage==="retry") return {
-    title:"Повтори удар · попытка сохранена",
+    title:s.viewHint?"Проверь ракурс · без оценки":"Удар не распознан · без оценки",
     line:s.retryNote??"Камера не смогла выделить удар. Задержись в конце на полсекунды.",
-    speech:"Ещё раз. В конце замри на полсекунды.",good:false,
+    speech:s.viewHint==="front"?"Шаг к камере? Выбери спереди.":s.viewHint==="side"?"Шаг поперёк кадра? Выбери сбоку.":s.retryNote?.split(/[.!?]/)[0]??"Повтори удар.",good:false,
   };
   if(s.stage==="feedback" && result) return {
-    title:"Удар "+s.attempts.length+" · "+(result.ok?"зачтён":"другой удар"),
+    title:"Удар "+s.attempts.length+" · "+(result.ok?"зачтён":"похож на другой удар"),
     line:result.note,good:result.ok,
-    speech:(result.ok?"Зачтено. ":"Другой удар. ")+result.note.split(/[.!?]/)[0],
+    speech:(result.ok?"Зачтено. ":"")+result.note.split(/[.!?]/)[0],
   };
   const level=assistance(s.elapsed);
   if(s.stage==="cut") {

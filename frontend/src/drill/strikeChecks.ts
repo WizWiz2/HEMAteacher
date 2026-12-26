@@ -103,3 +103,20 @@ export function checkStrike(id: string, view: MotionView, samples: Sample[]): St
 export function checkHint(rows: StrikeCheck[]) {
   return (rows.find(c => c.status === "adjust") ?? rows.find(c => c.status === "unknown"))?.cue;
 }
+
+// A passing step towards the lens reverses the vertical ankle order
+// while the stance stays narrow on screen. In profile it reverses the
+// horizontal order. Only advise after a failed cut, never change a score.
+export function suggestedView(samples: Sample[], view: MotionView): MotionView | undefined {
+  if (samples.length < 8 || samples.some((s,i)=>i && s.timeMs-samples[i-1].timeMs>250)) return;
+  const first=samples[0].timeMs, last=samples.at(-1)!.timeMs;
+  if (last-first<550) return;
+  const split=(part:Sample[],axis:string) =>
+    value(part,"right_ankle_"+axis)-value(part,"left_ankle_"+axis);
+  const start=samples.filter(s=>s.timeMs-first<=250);
+  const end=samples.filter(s=>last-s.timeMs<=250);
+  const x0=split(start,"x"), x1=split(end,"x"), y0=split(start,"y"), y1=split(end,"y");
+  if (view==="side" && Math.max(Math.abs(x0),Math.abs(x1))<.5 && y0>.12 && y1<-.12) return "front";
+  if (view==="front" && x0*x1<0 && Math.min(Math.abs(x0),Math.abs(x1))>.55 &&
+      Math.max(Math.abs(y0),Math.abs(y1))<.12) return "side";
+}

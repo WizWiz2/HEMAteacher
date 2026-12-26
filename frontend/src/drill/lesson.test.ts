@@ -9,7 +9,8 @@ import {filmTime} from "../components/LessonFilm";
 import {clipFeatures} from "./motionTraining";
 import {adaptDrillForCameraView} from "./cameraView";
 import {beats,withReferencePhases} from "./referencePhases";
-import {assistance,forLesson,repeatCuts,resetCapture,revisit,recommend,skipPhase,startLesson,stepLesson} from "./lesson";
+import {suggestedView} from "./strikeChecks";
+import {changeProjection,assistance,forLesson,repeatCuts,resetCapture,revisit,recommend,skipPhase,startLesson,stepLesson} from "./lesson";
 
 const refs=withReferenceWeapons(clips as unknown as ReferenceSet);
 const strikes=loadDrills().filter(d=>d.category==="meisterhau");
@@ -103,9 +104,10 @@ describe("guided master cuts",()=>{
     r.s={...r.s,runtime:{...r.s.runtime,state:"running",startedAt:r.s.last!-10001,
       motion:{...r.s.runtime.motion!,phase:"moving"}}};
     expect(r.tick(0).stage).toBe("retry");
-    expect(guide(r.s,r.drill,"side").title).toContain("сохранена");
+    expect(guide(r.s,r.drill,"side").title).toContain("без оценки");
     expect(r.s.attempts).toHaveLength(0);
     expect(r.s.retries).toBe(1);
+    expect(r.s.retryReasons).toEqual({[r.s.retryNote!]:1});
     r.tick(3,3400);
     expect(r.s.stage).toBe("guard");
     expect(r.cut().attempts[0].ok).toBe(true);
@@ -113,7 +115,49 @@ describe("guided master cuts",()=>{
     expect(r.s.attempts).toHaveLength(0);
     expect(r.s.marks).toEqual(Array(4).fill("passed"));
     expect(r.s.retries).toBe(0);
+    expect(r.s.retryReasons).toEqual({});
     expect(r.s.stage).toBe("guard");
+  });
+
+  it("suggests a camera change only for a sustained step in the other projection",()=>{
+    const step=(x:number,y:number)=>Array.from({length:12},(_,i)=>({
+      timeMs:i*80,features:{left_ankle_x:0,left_ankle_y:-1.5,
+        right_ankle_x:x*(i<6?-1:1),right_ankle_y:-1.5+y*(i<6?1:-1)}
+    }));
+    const forward=step(.24,.2), across=step(.8,.05);
+    expect(suggestedView(forward,"side")).toBe("front");
+    expect(suggestedView(across,"front")).toBe("side");
+    expect(suggestedView(across,"side")).toBeUndefined();
+    expect(suggestedView(forward,"front")).toBeUndefined();
+    expect(suggestedView(step(.2,0),"side")).toBeUndefined();
+    expect(suggestedView(forward.slice(0,4).concat(forward.slice(-4)),"side")).toBeUndefined();
+    forward.slice(-3).forEach(f=>{f.features.right_ankle_y=NaN;});
+    expect(suggestedView(forward,"side")).toBeUndefined();
+  });
+
+  it("keeps marks and graded attempts when switching view, never old wrist history",()=>{
+    const r=session("zwerchhau");
+    r.tick(0,600);
+    r.s=changeProjection(r.s);
+    r.tick(0,2000);
+    expect(r.s.index).toBe(1);
+    expect(r.s.runtime.checkpointIndex).toBe(1);
+    expect(r.s.runtime.previousWrists).toBeUndefined();
+    r.s=repeatCuts(r.s);
+    r.tick(0,1100);
+    expect(r.s.stage).toBe("cut");
+    const interrupted=changeProjection(r.s);
+    expect(interrupted.stage).toBe("guard");
+    expect(interrupted.runtime.motion).toBeUndefined();
+    const retry={...r.s,stage:"retry" as const,viewHint:"front" as const,retries:1,
+      attempts:[{ok:true,note:"OK",checks:[]}],retryNote:"Проверь ракурс"};
+    expect(guide(retry,r.drill,"side").speech).toContain("спереди");
+    const back=changeProjection(retry);
+    expect(back.stage).toBe("guard");
+    expect(back.viewHint).toBeUndefined();
+    expect(back.attempts).toEqual(retry.attempts);
+    expect(back.marks[0]).toBe("passed");
+    expect(back.retries).toBe(1);
   });
 
   it("starts a series without grading phases and holds the demo at the end of the cut",()=>{

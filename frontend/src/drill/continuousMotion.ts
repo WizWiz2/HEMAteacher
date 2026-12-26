@@ -26,6 +26,8 @@ export interface MotionAttempt {
   lookedLike?: string;
   /** The last settle was not a recognisable whole movement: wait for more movement before re-checking. */
   awaitMove?: boolean;
+  /** The previous settled segment may still continue before the retry timeout. */
+  pendingReason?: string;
   tempo?: number;
   /** Settle time at which the selected drill's whole movement was already observed (ambiguous, kept open): the tempo
    *  of a later acceptance is measured up to here, so the continuation (e.g. the return) does not count as slowness. */
@@ -253,11 +255,17 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     const completeAt=attempt.completeAt ?? (decision.complete ? timeMs : undefined);
     // A step that has not yet come back into stance is re-checked at the next settle without requiring a new movement
     // burst; a strike stopped short or an ambiguous movement waits for more movement.
-    return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,samples,last:sample,quietSince,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};
+    const pendingReason=decision.incomplete==="path" ? "Камера увидела слишком короткую траекторию. Заверши движение и задержись." :
+      decision.incomplete==="stance" ? "Камера не увидела завершения шага. Покажи обе стопы." :
+      decision.complete ? "Два образца слишком похожи. Попробуй другой ракурс." :
+      "Движение видно, но нет уверенного совпадения. Проверь ракурс и повтори.";
+    return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason,samples,last:sample,quietSince,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};
   }
   if(quietSince!=null && timeMs-quietSince>=1600)
-    return fail("Не удалось выделить полный удар. Вернись в стойку и повтори после команды.");
-  return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,samples,last:sample,settledSince,quietSince,awaitMove,message:awaitMove?'Продолжай движение до конца':'Двигайся без остановок'}};
+    return fail(attempt.pendingReason ?? (movingFrames<4 ? "Слишком мало кадров движения. Повтори чуть медленнее." :
+      !canFinish ? "Камера видит слишком мало движения. Начни из стойки и заверши удар." :
+      "Не удалось выделить полный удар. Вернись в стойку и повтори после команды."));
+  return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason:quietSince==null?undefined:attempt.pendingReason,samples,last:sample,settledSince,quietSince,awaitMove,message:awaitMove?'Продолжай движение до конца':'Двигайся без остановок'}};
 }
 
 /** Observable differences, separate from recognition; no claims about blade/edge. */

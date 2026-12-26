@@ -1,4 +1,5 @@
-import { MAX_GAP_MS } from "./continuousMotion";
+import { DRILL_NAMES, MAX_GAP_MS } from "./continuousMotion";
+import { checkHint, checkStrike, suggestedView, type StrikeCheck } from "./strikeChecks";
 import { stepDrill } from "./drillEngine";
 import { liveCues } from "./feedback";
 import type { Drill, DrillRuntime } from "./types";
@@ -10,7 +11,7 @@ export const RETRY_MS = 3000;
 export const RESULT_MS = 4200;
 export type Stage = "phase" | "brief" | "guard" | "cut" | "retry" | "feedback" | "summary";
 type Mark = "passed" | "skipped";
-type Attempt = { ok: boolean; note: string };
+type Attempt = { ok: boolean; note: string; checks: StrikeCheck[] };
 export interface Lesson {
   stage: Stage;
   index: number;
@@ -19,7 +20,9 @@ export interface Lesson {
   reviewed: number[];
   attempts: Attempt[];
   retries: number;
+  retryReasons: Record<string,number>;
   retryNote?: string;
+  viewHint?: CameraView;
   cutsOnly: boolean;
   elapsed: number;
   last?: number;
@@ -41,7 +44,7 @@ function ready(index = 0): DrillRuntime {
 }
 export function startLesson(drill: Drill): Lesson {
   return {stage:"phase",reviewed:[],index:0,marks:drill.checkpoints.map(()=>undefined),
-    tries:drill.checkpoints.map(()=>1),attempts:[],retries:0,cutsOnly:false,elapsed:0,runtime:ready(),review:false};
+    tries:drill.checkpoints.map(()=>1),attempts:[],retries:0,retryReasons:{},cutsOnly:false,elapsed:0,runtime:ready(),review:false};
 }
 
 // A brief stop is useful at the boundaries. In transit only sample the
@@ -56,7 +59,7 @@ function enter(s:Lesson, stage:Stage, index = s.index, runtime = ready()): Lesso
 }
 
 export function repeatCuts(s:Lesson): Lesson {
-  return {...enter(s,"guard",0),attempts:[],retries:0,review:false,cutsOnly:s.marks.every(m=>m===undefined)};
+  return {...enter(s,"guard",0),attempts:[],retries:0,retryReasons:{},viewHint:undefined,review:false,cutsOnly:s.marks.every(m=>m===undefined)};
 }
 
 export function revisit(s:Lesson, index:number, review = s.review): Lesson {
@@ -93,15 +96,24 @@ export function resetCapture(s:Lesson): Lesson {
     runtime:{...s.runtime,validSince:null,lastPoseMs:undefined,match:null,waitingForChange:false}};
 }
 
+// Do not compare wrists, holds or motion samples across projections.
+export function changeProjection(s:Lesson): Lesson {
+  const reset=resetCapture(s);
+  const runtime=ready(reset.stage==="brief" ? reset.index+1 : reset.index);
+  return {...reset,runtime,viewHint:undefined};
+}
+
 export function assistance(ms:number) {
   return ms >= 20000 ? 4 : ms >= 10000 ? 3 : ms >= 5000 ? 2 : ms >= 2000 ? 1 : 0;
 }
 
-function record(s:Lesson, runtime:DrillRuntime):Lesson {
+function record(s:Lesson, runtime:DrillRuntime, checks:StrikeCheck[]):Lesson {
   const ok = runtime.state==="completed";
+  const other=runtime.motion?.lookedLike;
+  const detail=checkHint(checks)??"Все отдельные проверки пройдены. По ним одним тип удара определить нельзя.";
   const note = ok ? runtime.motion?.feedback?.[0] ?? "Движение распознано."
-    : runtime.motion?.message ?? "Не удалось распознать удар.";
-  return {...enter(s,"feedback"), attempts:[...s.attempts,{ok,note}]};
+    : other ? "Траектория ближе к "+(DRILL_NAMES[other]??other)+". "+detail : "Не удалось распознать удар.";
+  return {...enter(s,"feedback"),viewHint:undefined, attempts:[...s.attempts,{ok,note,checks}]};
 }
 
 // Broad tolerances overlap for a few cuts. A stationary finish can satisfy
@@ -159,10 +171,19 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
   }
   if (r.state==="completed" || r.state==="failed") {
     if (r.motion?.outcome==="tracking_lost") return {...enter(next,"guard",0),issue:"Потерял движение. Вернись в Vom Tag."};
-    if (r.motion?.outcome==="recognized" || r.motion?.outcome==="other_drill") return record(next,r);
+    const samples=r.motion?.samples??[];
+    const checks=checkStrike(drill.id,o.view,samples);
+    if (o.inspection) o.inspection.checks=checks;
+    if (r.motion?.outcome==="recognized" || r.motion?.outcome==="other_drill") return record(next,r,checks);
+    const viewHint=suggestedView(samples,o.view);
+    if (o.inspection) o.inspection.viewHint=viewHint;
     // Missing endpoints and low-confidence segments are acquisition
     // problems. Only a classified movement takes a slot in the series.
-    return {...enter(next,"retry",0),retries:s.retries+1,retryNote:r.motion?.message};
+    const retryNote=viewHint==="front" ? "Похоже, ты шагаешь к камере. Выбери «Спереди» или встань боком." :
+      viewHint==="side" ? "Похоже, ты шагаешь поперёк кадра. Выбери «Сбоку» или встань лицом к камере." :
+      r.motion?.message??"Не удалось выделить удар.";
+    const retryReasons={...s.retryReasons,[retryNote]:(s.retryReasons[retryNote]??0)+1};
+    return {...enter(next,"retry",0),retries:s.retries+1,retryReasons,retryNote,viewHint};
   }
   if (r.motion?.phase==="position" && next.elapsed>2500) return enter(next,"guard",0);
   return {...next,runtime:r};

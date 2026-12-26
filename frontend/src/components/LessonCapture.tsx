@@ -1,5 +1,5 @@
 import { useCallback, type SetStateAction, useEffect, useRef, useState } from "react";
-import { assistance, BRIEF_MS, corrections, CUT_COUNT, finish, resetCapture, RETRY_MS, RESULT_MS, revisit, skipPhase, startLesson, stepLesson, type Lesson } from "../drill/lesson";
+import { assistance, changeProjection, BRIEF_MS, corrections, CUT_COUNT, finish, resetCapture, RETRY_MS, RESULT_MS, revisit, skipPhase, startLesson, stepLesson, type Lesson } from "../drill/lesson";
 import type { Drill } from "../drill/types";
 import type { ReferenceSet } from "../follow/reference";
 import { frameIssue, guide, useLessonVoice } from "../live/lessonGuide";
@@ -10,10 +10,11 @@ import { LivePoseCanvas } from "./LivePoseCanvas";
 
 interface Props {
   drill:Drill; refs:ReferenceSet; view:CameraView; facing:Facing; initial:Lesson;
+  onView:(view:CameraView)=>void; onFacing:(facing:Facing)=>void;
   voice:boolean; onVoice:(enabled:boolean)=>void; onDone:(s:Lesson)=>void; onExit:()=>void;
 }
 
-export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDone,onExit}:Props) {
+export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDone,onExit,onView,onFacing}:Props) {
   // Commit each sample synchronously, even if React batches renders.
   // The trace must observe exactly the transition used by the lesson.
   const [s,render]=useState(initial);
@@ -124,13 +125,21 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
     <div className="lesson-track">
       {!s.cutsOnly && drill.checkpoints.map((p,i)=><span key={p.id} className={s.marks[i]??((phase||brief)&&s.index===i?"now":"")}>
         {s.marks[i]==="passed"?"✓ ":s.marks[i]==="skipped"?"– ":(i+1)+" "}{p.title}</span>)}
-      <span className={phase||brief?"":"now"}>Удары · {s.attempts.length}/{CUT_COUNT}</span>
+      <span className={phase||brief?"":"now"}>Удары · {s.attempts.length}/{CUT_COUNT}{s.retries>0?" · без оценки "+s.retries:""}</span>
+    </div>
+    <div className="lesson-row lesson-angle" role="group" aria-label="Ракурс анализа">
+      <span>{view==="side"?"Шаг поперёк кадра":"Шаг к камере"}</span>
+      {(["side","front"] as const).map(v=><button key={v} className={s.viewHint===v?"":"ghost"} aria-pressed={view===v}
+        onClick={()=>{if(view!==v){set(changeProjection);onView(v);}}}>
+        {v==="front"?"Спереди":"Сбоку"}{s.viewHint===v?" · попробовать":""}
+      </button>)}
+      {view==="side" && <button className="lesson-text" onClick={()=>{set(changeProjection);onFacing(facing==="right"?"left":"right");}}>Лицом {facing==="right"?"→":"←"} ⇄</button>}
     </div>
     <section className={"lesson-command"+(!lost&&g.good?" accepted":"")} role="status">
       <h1>{paused?"Пауза":issue??g.title}</h1>
       <p>{paused?"Продолжи, когда будешь готов.":live.error??(issue? "Встань "+(view==="side"?"боком":"лицом")+" к камере в полный рост. Кисти и стопы должны быть видны.":g.line)}</p>
       {feedback && !lost && <small>{last?"Итоги":"Возврат в стойку"} через {Math.max(1,Math.ceil((RESULT_MS-s.elapsed)/1000))} с</small>}
-      {retry && !lost && <small>Вернись в Vom Tag и дождись команды «Удар».</small>}
+      {retry && !lost && !s.viewHint && <small>Вернись в Vom Tag и дождись команды «Удар».</small>}
       {!lost && (holding||brief||feedback||retry) && <progress value={Math.min(1,progress)} max={1} aria-label={holding?"Удержание":"Следующий этап"}/>}
       {(live.error||stale) && <button onClick={restartCamera}>Повторить запуск</button>}
     </section>

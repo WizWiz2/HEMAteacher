@@ -50,7 +50,7 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
     setPreview(i); setPaused(false); setReplay(n=>n+1);
   }
   if (session && stage!=="summary") return <LessonCapture
-    drill={drill} refs={refs} initial={session} view={view} facing={facing}
+    drill={drill} refs={refs} initial={session} view={view} facing={facing} onView={setView} onFacing={setFacing}
     voice={voice} onVoice={setVoice} onDone={s=>setSession(s)} onExit={()=>{setSession(null);show();}}/>;
   if (session) {
     const weak=recommend(session);
@@ -70,14 +70,22 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
                 : session.marks[i]==="skipped"?"Пропущено":"Без проверки"}</strong>
             </div>)}
           </div>
-          <div><h2>Удары · {session.attempts.length ? hits+" из "+session.attempts.length : "без попыток"}</h2>
+          <div><h2>Удары · {session.attempts.length ? hits+" из "+session.attempts.length : session.retries?"нет оценки":"без попыток"}</h2>
             {session.attempts.map((a,i)=><div key={i} className="lesson-note"><strong className={a.ok?"accepted":""}>
-              {i+1}. {a.ok?"Зачтён":"Другой удар"}</strong> {a.note}</div>)}
-            {session.retries>0 && <p>Без оценки · {session.retries}. Эти повторы не расходуют попытки.</p>}
+              {i+1}. {a.ok?"Зачтён":"Похож на другой удар"}</strong> {a.note}
+              <div className="lesson-checks">{a.checks.map(c=><span key={c.label} className={c.status==="pass"?"accepted":""}>
+                {c.status==="pass"?"✓ ":c.status==="adjust"?"△ ":"? "}{c.label}
+              </span>)}</div>
+            </div>)}
+            {session.retries>0 && <div className="lesson-note">
+              <strong>Без оценки · {session.retries}</strong> Эти повторы не расходуют попытки.
+              {Object.entries(session.retryReasons).map(([text,count])=><p key={text}>{count} × {text}</p>)}
+            </div>}
             {!session.attempts.length && !session.retries && <p>Камера ещё не проверяла слитное движение.</p>}
           </div>
         </div>
         <p>{weak!==null?"Стоит повторить фазу «"+checkpoints[weak].title+"».":
+          session.viewHint?"Проверь ракурс камеры перед новой серией. Для шага к камере выбери «Спереди», для шага поперёк кадра — «Сбоку».":
           hits<CUT_COUNT?"Дождись команды «Удар». Задержись в конце удара на полсекунды.":"Закрепи движение в серии с эталоном."}</p>
         <div className="lesson-row">
           {weak!==null && <button onClick={()=>setSession(revisit(session,weak,true))}>Повторить фазу «{checkpoints[weak].title}»</button>}
@@ -95,6 +103,7 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
     <section className="lesson-intro manuscript-panel">
       <div className="lesson-screen">
         <div className="lesson-row lesson-view">
+          <span>Ракурс камеры</span>
           <button className="ghost" aria-pressed={view==="side"} onClick={()=>setView("side")}>Сбоку</button>
           <button className="ghost" aria-pressed={view==="front"} onClick={()=>setView("front")}>Спереди</button>
           {view==="side" && <button className="lesson-text" onClick={()=>setFacing(facing==="right"?"left":"right")}>Лицом {facing==="right"?"→":"←"} ⇄</button>}
@@ -117,9 +126,9 @@ function LessonBook({base,refs}:{base:Drill;refs:ReferenceSet}) {
           </div>
           <Link to={practice+"pose&pose="+preview}>Проверить только эту позу →</Link>
         </div> : <ol>
-          <li><strong>Посмотри удар</strong>Выбери ракурс и темп. Можно изучить каждый переход отдельно.</li>
-          <li><strong>Пройди по фазам</strong>Повторяй за мастером. После сигнала переходи к следующей позе.</li>
-          <li><strong>Сделай три удара</strong>Бей по команде. В конце замри на полсекунды. После оценки вернись в Vom Tag.</li>
+          <li><strong>Посмотри удар</strong>Шагаешь к камере — выбери «Спереди». Шагаешь поперёк кадра — «Сбоку».</li>
+          <li><strong>Пройди по фазам</strong>Здесь проверяются отдельные позы. После сигнала переходи к следующей.</li>
+          <li><strong>Сделай три удара</strong>Теперь проверяется вся траектория. Бей по команде, замри на полсекунды и дождись оценки.</li>
         </ol>}
         <div className="lesson-row">
           <button onClick={()=>setSession(startLesson(drill))}>Начать разучивание →</button>
