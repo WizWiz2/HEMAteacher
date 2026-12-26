@@ -71,8 +71,8 @@ export function trajectoryError(samples: MotionSample[], reference: number[][]):
 }
 
 export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number,
-  features: Record<string,number> | null, enough: boolean, count: number, view: MotionView = 'side'): DrillRuntime {
-  const pattern=motionPatternFor(id,view)!, model=models[view];
+  features: Record<string,number> | null, enough: boolean, count: number, view: MotionView = 'side', model: RecognitionModel = models[view]): DrillRuntime {
+  const pattern=motionPatternFor(id,view)!;
   let attempt=runtime.motion ?? {phase:'position' as const,message:'Прими исходную позицию',samples:[]};
   if(attempt.phase==='failed' || attempt.phase==='passed')return runtime;
   const fail=(message:string):DrillRuntime=>({...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
@@ -163,7 +163,7 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
         if (back && back.bestDistance * model.margin < decision.distance)
           return fail('Похоже на возврат в стойку. Начни удар из исходного положения');
       }
-      const feedback=motionFeedback(id,samples,pattern,view);
+      const feedback=motionFeedback(id,samples,pattern,view,model.finishLean?.[id]);
       if(decision.slow) feedback.unshift(`Движение распознано, но выполнено слишком медленно (примерно в ${decision.tempo.toFixed(1)} раза дольше образцов). Попробуй выполнить его слитно, без пауз.`);
       return {...runtime,state:'completed',checkpointIndex:count-1,finishedAt:timeMs,validSince:null,match:null,
         motion:{...attempt,phase:'passed',samples,last:sample,similarity:decision.similarity,tempo:decision.tempo,message:'Движение распознано',outcome:'recognized',feedback:feedback.slice(0,2)}};
@@ -184,14 +184,14 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
 }
 
 /** Observable differences, separate from recognition; no claims about blade/edge. */
-function motionFeedback(id: string, samples: MotionSample[], pattern: Pattern, view: MotionView): string[] {
+function motionFeedback(id: string, samples: MotionSample[], pattern: Pattern, view: MotionView, expectedLean=0): string[] {
   const notes: string[] = [];
   const ranges=(frames:number[][])=>pattern.features.map((_,i)=>Math.max(...frames.map(v=>v[i]))-Math.min(...frames.map(v=>v[i])));
   const measured=ranges(samples.map(s=>s.vector));
   const expected=pattern.templates.map(t=>ranges(t.frames));
   const torso=samples.map(s=>s.features?.torso_angle).filter((v):v is number=>v!==undefined && Number.isFinite(v));
   const finishTorso=torso.slice(-8).sort((a,b)=>a-b);
-  if(view==='side' && torso.length>=samples.length*.8 && finishTorso.length>=4 && finishTorso[Math.floor(finishTorso.length/2)]>9)
+  if(view==='side' && torso.length>=samples.length*.8 && finishTorso.length>=4 && finishTorso[Math.floor(finishTorso.length/2)]>Math.max(9,expectedLean+5))
     notes.push('К концу движения корпус заметно наклонён вперёд. Попробуй завершить следующую попытку с более вертикальным корпусом.');
   if(id.endsWith('hau')) {
     const hint = checkHint(checkStrike(id, view, samples));

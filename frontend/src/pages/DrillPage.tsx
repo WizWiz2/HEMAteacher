@@ -1,7 +1,8 @@
 import { motionPatternFor } from "../drill/continuousMotion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadReferences, type ReferenceSet } from "../follow/reference";
-import { withReferencePhases, isolatePose, holdText } from "../drill/referencePhases";
+import { LessonPage } from "./LessonPage";
+import { beats, withReferencePhases, isolatePose, holdText } from "../drill/referencePhases";
 import { drillDescription, strikes } from "../catalog";
 import { ReturnLink, Unavailable } from "../components/ReturnLink";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -27,12 +28,22 @@ import { useLivePose, type LiveSample } from "../live/useLivePose";
 import { DrillResultPage, formatElapsed } from "./DrillResultPage";
 
 export function DrillPage() {
+  const {id=""}=useParams();
+  const [params]=useSearchParams();
+  const practice=params.get("practice");
+  if (strikes.includes(id) && practice!=="motion" && practice!=="pose") return <LessonPage id={id}/>;
+  return <IndependentDrill key={params.toString()}/>;
+}
+
+function IndependentDrill() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
   const strike = strikes.includes(id);
   const canIsolate = strike || id === "guards-basic";
-  const [trainingMode, setTrainingMode] = useState<"motion" | "poses">(canIsolate ? "poses" : "motion");
-  const [single, setSingle] = useState<number | null>(null);
+  const [trainingMode, setTrainingMode] = useState<"motion" | "poses">(canIsolate && params.get("practice")!=="motion" ? "poses" : "motion");
+  const requested=Number(params.get("pose"));
+  const [single,setSingle]=useState<number|null>(strike && params.get("practice")==="pose" &&
+    Number.isInteger(requested) && requested>=0 && requested<beats[id].length ? requested : null);
   const [refs, setRefs] = useState<ReferenceSet | null>(null);
   const preview = useRef(false);
   const [frameIssue, setFrameIssue] = useState<string>();
@@ -304,14 +315,15 @@ export function DrillPage() {
 
           <section className="practice-switch" aria-label="Как тренироваться">
             {motionPatternFor(drill.id) && <div className="training-controls">
-              <button type="button" aria-pressed={!continuous && single === null} className={!continuous && single === null ? "active" : "ghost"} onClick={() => chooseMode("poses")}>Разбор по фазам</button>
+              {strike && <Link className="lesson-link" to={`/drills/${id}?view=${cameraView}&facing=${facing}`}>К уроку по фазам</Link>}
+              {!strike && <button type="button" aria-pressed={!continuous && single === null} className={!continuous && single === null ? "active" : "ghost"} onClick={() => chooseMode("poses")}>Разбор по фазам</button>}
               <button type="button" aria-pressed={continuous} className={continuous ? "active" : "ghost"} onClick={() => chooseMode("motion")}>{strike ? "Удар целиком" : "Движение целиком"}</button>
               <Link className="lesson-link" to={`/follow?drill=${id}&view=${cameraView}&facing=${facing}`}>Серия с эталоном</Link>
             </div>}
             {continuous ? <p>Выполни {strike ? "один удар" : "одно движение"} без пауз. Камера оценивает всю попытку. Отдельные позы здесь не засчитываются.</p>
               : checkpoint && <p aria-live="polite"><strong>{poseLabel} · {checkpoint.title}</strong> {runtime.state === "completed" ? "✓ Готово" : <>Удерживай {holdText(checkpoint)}. {trackingMode === "upper_body" ? "В кадре должны быть голова, обе руки и таз." : "Встань в полный рост, чтобы были видны руки и стопы."}</>}
                 {canIsolate && single === null && <button className="practice-inline" onClick={() => chooseMode("poses",selected)}>Только {checkpoint.title}</button>}
-                {single !== null && <button className="practice-inline" onClick={() => chooseMode("poses")}>Ко всем фазам</button>}</p>}
+                {!strike && single !== null && <button className="practice-inline" onClick={() => chooseMode("poses")}>Ко всем фазам</button>}</p>}
           </section>
 
           <CheckpointStoryboard

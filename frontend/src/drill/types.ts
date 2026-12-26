@@ -46,6 +46,7 @@ export interface Checkpoint {
 }
 
 export interface Drill {
+  recognition?: import("./motionRecognition").RecognitionModel;
   id: string;
   name: string;
   description: string;

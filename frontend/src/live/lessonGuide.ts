@@ -1,0 +1,84 @@
+import { useEffect, useRef } from "react";
+import { assistance, corrections, instruction, type Lesson, CUT_COUNT } from "../drill/lesson";
+import type { Drill } from "../drill/types";
+import type { CameraView } from "./normalize";
+import type { LiveSample } from "./useLivePose";
+
+export function frameIssue(sample:LiveSample,cut:boolean) {
+  const framing=cut ? sample.motionFraming??sample.framing : sample.framing;
+  if(!framing.ready) return framing.message;
+  const seen=(k:string)=>{
+    const p=sample.raw.landmarks[k];
+    return p && p.visibility>=.42 && p.x>=0 && p.y>=0 && p.x<=1 && p.y<=1;
+  };
+  const left=seen("left_wrist"),right=seen("right_wrist");
+  if(!left&&!right) return "Покажи обе кисти в кадре";
+  if(!cut && (!left||!right)) return "Не вижу "+(left?"правую":"левую")+" кисть. Покажи обе руки.";
+  if(!(cut ? sample.motionUsable??sample.usable : sample.usable)) return "Отойди так, чтобы камера видела всё тело.";
+  return undefined;
+}
+
+export function guide(s:Lesson,drill:Drill,view:CameraView) {
+  const cp=drill.checkpoints[s.index], next=drill.checkpoints[s.index+1];
+  const motion=s.runtime.motion;
+  const result=s.attempts.at(-1);
+  if(s.stage==="brief") return {
+    title:"✓ "+cp.title+" · зачтено",
+    line:s.review?"Возвращаемся к итогам":next?"Дальше · "+next.title:"Теперь три слитных удара. Вернись в Vom Tag.",
+    speech:s.review?"Зачтено":next?"Зачтено. Дальше.":"Фазы пройдены.", good:true,
+  };
+  if(s.stage==="feedback" && result) return {
+    title:"Удар "+s.attempts.length+" · "+(result.ok?"распознан":"не распознан"),
+    line:result.note,good:result.ok,
+    speech:(result.ok?"Зачтено. ":"Не распознано. ")+result.note.split(/[.!?]/)[0],
+  };
+  const level=assistance(s.elapsed);
+  if(s.stage==="cut") {
+    const armed=motion?.phase==="armed";
+    const message=armed ? "Выполни удар!" : motion?.phase==="moving" ? motion.message : "Замри в стойке";
+    return {title:message,line:armed?"Одним движением, без пауз.":"После удара ненадолго задержись в конце.",
+      speech:armed?"Удар!":motion?.phase==="moving" && level>=1 ? motion.message : "",good:armed};
+  }
+  const guard=s.stage==="guard";
+  const title=guard ? "Вернись в Vom Tag" : cp.title;
+  const prompt=guard?"Прими исходную стойку и дождись команды «Удар».":instruction(drill.id,s.index);
+  const correction=corrections(s,view).find(c=>!c.ok);
+  const hint=guard && s.runtime.waitingForChange
+    ? "Верни обе кисти к правому плечу и задержись."
+    : s.runtime.waitingForChange?"Повтори переход от предыдущей позы. "+prompt:correction?.text??prompt;
+  const holding=s.runtime.validSince!=null;
+  const action=guard?"Держи стойку до команды":s.index>0 && next?"Мгновение удержи позу":"Удерживай позу";
+  const help=guard?hint:level===4?"Повтори фазу или пропусти её.":level===3 && s.index>0?"Посмотри медленно. "+hint:hint;
+  return {title,line:holding?action:level>=1?hint:prompt,good:holding,
+    speech:holding?"":level>=2?help:guard?"Удар "+(s.attempts.length+1)+" из "+CUT_COUNT+". Вернись в вом таг. Жди команды.":prompt};
+}
+
+// Speak on stage changes, not every time a noisy landmark changes the
+// highest-ranked correction. Give framing changes a short debounce.
+export function useLessonVoice(key:string,text:string,enabled:boolean,issue:boolean,signal:boolean) {
+  const latest=useRef(text);
+  latest.current=text;
+  useEffect(()=>{
+    if (!enabled) return;
+    const speech=window.speechSynthesis;
+    let audio:AudioContext|undefined;
+    if (signal && typeof AudioContext!=="undefined") {
+      try {
+        audio=new AudioContext();
+        const gain=audio.createGain(), note=audio.createOscillator();
+        gain.gain.setValueAtTime(.045,audio.currentTime);
+        gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.17);
+        note.connect(gain);gain.connect(audio.destination);
+        note.frequency.value=720;note.start();note.stop(audio.currentTime+.18);
+      } catch { /* The visual acknowledgement stays available. */ }
+    }
+    const timer=window.setTimeout(()=>{
+      if (!speech || !latest.current || typeof SpeechSynthesisUtterance==="undefined") return;
+      const voice=new SpeechSynthesisUtterance(latest.current.replace(/Vom Tag/gi,"вом таг").replace(/·/g,". ").toLowerCase());
+      voice.lang="ru-RU";voice.rate=1.04;
+      speech.cancel();speech.speak(voice);
+    },issue?600:signal?160:0);
+    return ()=>{window.clearTimeout(timer);void audio?.close();};
+  },[key,enabled,issue,signal]);
+  useEffect(()=>()=>window.speechSynthesis?.cancel(),[enabled]);
+}

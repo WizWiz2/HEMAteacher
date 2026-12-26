@@ -34,7 +34,7 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
   }
   if (runtime.state === "completed" || runtime.state === "failed" || event.type !== "sample") return runtime;
   if (motionPatternFor(drill.id) && event.mode !== "poses") {
-    return stepContinuous(runtime, drill.id, event.timeMs, event.features, event.enoughSamples, drill.checkpoints.length, event.cameraView === "front" ? "front" : "side");
+    return stepContinuous(runtime, drill.id, event.timeMs, event.features, event.enoughSamples, drill.checkpoints.length, event.cameraView === "front" ? "front" : "side", drill.recognition);
   }
   const checkpoint = drill.checkpoints[runtime.checkpointIndex];
   if (!checkpoint) return runtime;

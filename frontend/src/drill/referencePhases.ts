@@ -1,3 +1,4 @@
+import { referenceModel } from "./referenceModel";
 import { poseAt, referenceKey, type Point, type ReferenceSet } from "../follow/reference";
 import type { CameraView } from "../live/normalize";
 import type { Checkpoint, Drill, TargetPose } from "./types";
@@ -5,7 +6,7 @@ import type { Checkpoint, Drill, TargetPose } from "./types";
 // Fractions of the outbound cut, before the hold and recovery. The weapon
 // travels at different rates across these cuts. Use the same instant for
 // both cameras, including the corrected elbow and blade tracks.
-const beats: Record<string, number[]> = {
+export const beats: Record<string, number[]> = {
   zornhau: [0, .34, .64, 1],
   krumphau: [0, .29, .73, 1],
   zwerchhau: [0, .28, .66, 1],
@@ -47,7 +48,7 @@ export function withReferencePhases(drill: Drill, set: ReferenceSet, view: Camer
       featureTolerances: {...cp.featureTolerances, hand_center_x: view === "front" ? .38 : index === 0 ? .48 : .42},
     };
   });
-  return {...drill, checkpoints};
+  return {...drill, checkpoints, recognition: strike ? referenceModel(set,view) : undefined};
 }
 
 export function isolatePose(drill: Drill, index: number): Drill {

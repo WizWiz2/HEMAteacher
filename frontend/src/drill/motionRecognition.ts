@@ -36,6 +36,7 @@ export interface RecognitionModel {
   /** Median active duration (activeDurationMs) of the training attempts per drill (for the tempo note). */
   typicalMs: Record<string, number>;
   templates: RecognitionTemplate[];
+  finishLean?: Record<string,number>;
 }
 export interface TimedFeatures { timeMs: number; features?: Record<string, number> }
 export interface Recognition {
@@ -210,8 +211,13 @@ export function decide(selected: string, samples: TimedFeatures[], m: Recognitio
   const own = r.distances[selected] ?? Infinity;
   const rival = Math.min(...Object.entries(r.distances).filter(([d]) => d !== selected).map(([, v]) => v));
   const accept = (d: string) => m.acceptByDrill?.[d] ?? m.acceptDistance;
-  const pathRatio = m.typicalPath?.[selected] ? sequencePath(seq!, m.pathScales) / m.typicalPath[selected] : NaN;
-  const incomplete = pathRatio < (m.minPathRatio?.[selected] ?? 0) ? "path" as const
+  // A smooth projected demonstration has less path length than tracked
+  // recordings. Only use its own length when it actually won the match.
+  const demo = m.templates.find(t=>t.drill===selected && t.body==="reference");
+  const matchesDemo = demo && r.best===selected && dtwDistance(seq!,demo.seq,m)===own;
+  const typical = matchesDemo ? sequencePath(demo.seq,m.pathScales) : m.typicalPath?.[selected];
+  const pathRatio = typical ? sequencePath(seq!,m.pathScales)/typical : NaN;
+  const incomplete = pathRatio < (matchesDemo ? COMPLETE_PATH_RATIO : m.minPathRatio?.[selected] ?? 0) ? "path" as const
     : endStanceRatio(samples) < (m.minEndStance?.[selected] ?? 0) ? "stance" as const : undefined;
   if (r.best === selected && own <= accept(selected) && rival >= own * m.margin && !incomplete) {
     const durationMs = activeDurationMs(tempoSamples, m.pathScales);
