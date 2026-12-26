@@ -447,3 +447,14 @@ a:focus-visible, summary:focus-visible, button:focus-visible {outline:3px solid 
   .practice-switch .training-controls button {padding:.65rem .5rem;font-size:.95rem;}
   .practice-switch .lesson-link {margin:0;}
 }
+/* In the guard strip the raised blade sets the common headroom.
+   Keep the three SVG stances on the same baseline as the first frame. */
+.checkpoint-storyboard:has(.reference-still) .story-frame .target-card {background:#ecd7ae;}
+.checkpoint-storyboard:has(.reference-still) .story-frame .target-pose-svg.engraving {
+  background:transparent;
+  transform:translateY(2%) scale(.73);
+  transform-origin:center bottom;
+}
+.mirror-stills .checkpoint-storyboard:has(.reference-still) .story-frame .target-pose-svg.engraving {
+  transform:translateY(2%) scale(-.73,.73);
+}
