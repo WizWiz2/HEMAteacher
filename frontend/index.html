@@ -10,7 +10,15 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23a52b22' width='32' height='32'/%3E%3Cpath d='M9 6 V26 M23 6 V26 M9 16 H23' fill='none' stroke='%23f7ead0' stroke-width='2'/%3E%3C/svg%3E" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="startup" style="padding:8vh 6vw;color:#572319;font:20px Georgia,serif">
+        <strong>HEMA Trainer</strong>
+        <p>Загружаю тренажёр…</p>
+        <button type="button" hidden>Повторить загрузку</button>
+        <noscript>Для тренировки включи JavaScript.</noscript>
+      </div>
+    </div>
+    <script src="%BASE_URL%startup.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
