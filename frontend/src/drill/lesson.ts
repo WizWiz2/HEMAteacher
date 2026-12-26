@@ -28,6 +28,7 @@ export interface Lesson {
   review: boolean;
 }
 export interface Observation {
+  inspection?:import("../diagnostics/bridge").Inspection;
   timeMs: number;
   smoothed: Record<string,number> | null;
   features: Record<string,number> | null;
@@ -133,7 +134,7 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
     if (next.elapsed<RESULT_MS) return next;
     return s.attempts.length>=CUT_COUNT ? finish(next) : enter(next,"guard",0);
   }
-  const sample = {type:"sample" as const,timeMs:o.timeMs,cameraView:o.view};
+  const sample = {inspection:o.inspection,type:"sample" as const,timeMs:o.timeMs,cameraView:o.view};
   if (s.stage==="phase") {
     const r = stepDrill(s.runtime,drill,{...sample,mode:"poses",features:o.smoothed,enoughSamples:o.enough});
     if (r.state!=="completed" && r.checkpointIndex===s.index) return {...next,runtime:r};
@@ -145,11 +146,17 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
   // recognizer by itself also accepts a stationary high finish as a start.
   if (s.stage==="guard") {
     const back=nearerGuard(drill,o.smoothed);
+    if(o.inspection) o.inspection.nearerGuard=back;
     const r = stepDrill(s.runtime,drill,{...sample,mode:"poses",features:o.smoothed,enoughSamples:o.enough && back});
     if (r.checkpointIndex===0) return {...next,runtime:{...r,waitingForChange:o.enough && !back}};
     return enter(next,"cut",0,stepDrill(ready(),drill,{...sample,mode:"motion",features:o.features,enoughSamples:true}));
   }
   const r = stepDrill(s.runtime,drill,{...sample,mode:"motion",features:o.features,enoughSamples:true});
+  if(o.inspection && r.motion) {
+    const {phase,message,outcome,lookedLike,feedback,similarity,tempo}=r.motion;
+    o.inspection.motion={phase,message,outcome,lookedLike,feedback,similarity,tempo};
+    if(outcome) o.inspection.why=message;
+  }
   if (r.state==="completed" || r.state==="failed") {
     if (r.motion?.outcome==="tracking_lost") return {...enter(next,"guard",0),issue:"Потерял движение. Вернись в Vom Tag."};
     if (r.motion?.outcome==="recognized" || r.motion?.outcome==="other_drill") return record(next,r);

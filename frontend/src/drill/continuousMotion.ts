@@ -92,7 +92,7 @@ function outboundEnd(samples:MotionSample[],goal:number[],baseline:number[],last
 }
 
 export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number,
-  features: Record<string,number> | null, enough: boolean, count: number, view: MotionView = 'side', model: RecognitionModel = models[view]): DrillRuntime {
+  features: Record<string,number> | null, enough: boolean, count: number, view: MotionView = 'side', model: RecognitionModel = models[view], inspection?:import("../diagnostics/bridge").Inspection): DrillRuntime {
   const pattern=motionPatternFor(id,view)!;
   let attempt=runtime.motion ?? {phase:'position' as const,message:'Прими исходную позицию',samples:[]};
   if(attempt.phase==='failed' || attempt.phase==='passed')return runtime;
@@ -119,6 +119,10 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     const nearStart=!id.endsWith('hau') || vector[1] > .55;
     const stable = !attempt.last || stillDistance(vector, attempt.last.vector) < (frontStrike ? .07 : .035);
     const since=nearStart&&stable?(runtime.validSince??timeMs):null;
+    if(inspection) {
+      inspection.start={nearStart,stable,stillMs:since==null?0:timeMs-since,requiredMs:200};
+      inspection.why=!nearStart?"Кисти ниже исходного положения":!stable?"Поза меняется":"Проверяю устойчивость";
+    }
     const armed=since!==null && timeMs-since>=200;
     return {...runtime,validSince:since,match:null,motion:{phase:armed?'armed':'position',message:armed?'Готов. Выполни движение целиком':'Прими исходную позицию',baseline:vector,last:sample,samples:[]}};
   }
@@ -133,6 +137,10 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     const waiting=goal ? handDelta(vector,attempt.baseline!)<.12 ||
       handDelta(attempt.last!.vector,attempt.baseline!)<.12 || handDelta(vector,recent.vector)<.07
       : distance(vector,attempt.baseline!)<.045;
+    if(inspection) inspection.onset={waiting,vector,baseline:attempt.baseline,
+      displacement:goal?handDelta(vector,attempt.baseline!):distance(vector,attempt.baseline!),min:goal ? .12 : .045,
+      previous:handDelta(attempt.last!.vector,attempt.baseline!),recent:handDelta(vector,recent.vector),recentMin:goal ? .07 : undefined};
+    if(inspection) inspection.why=waiting?"Жду выхода из стойки":"Зафиксировано начало движения";
     if(waiting)return {...runtime,motion:{...attempt,last:sample,samples:preRoll}};
     // A landmark teleport (e.g. a left/right ankle swap) at onset, not a fast but real movement: bounded in torso
     // lengths per frame rather than by the template extent (a quick step moves the feet ~0.15 torso per frame).
@@ -172,6 +180,15 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   const progressIndex=Math.max(runtime.checkpointIndex,excursion>extent*.6?Math.min(2,count-1):1);
   const settled=settledSince!==undefined && timeMs-settledSince>=200;
   const turn=goal && canFinish && !settled ? outboundEnd(samples,goal,attempt.baseline!,attempt.lastTurn) : -1;
+  if(inspection) {
+    inspection.segment={durationMs:timeMs-startedAt,limitMs:MAX_ATTEMPT_MS,minMs:pattern.minMs,
+      movingFrames,minMovingFrames:4,speed,settleSpeed:.65,excursion,minExcursion:Math.max(.08,extent*.45),
+      settledMs:settledSince==null?0:timeMs-settledSince,requiredMs:200,awaitMove,stepped,crossed,
+      turnAt:turn>=0?samples[turn].timeMs:undefined,goal,vector};
+    inspection.why=!crossed?"Стопы не поменялись местами":!stepped?"Шаг не завершён":
+      movingFrames<4?"Недостаточно кадров движения":!canFinish?"Малая амплитуда":
+      awaitMove?"Жду продолжения движения":speed>=.65?"Движение продолжается":"Проверяю остановку";
+  }
   if((settled || turn>=0) && timeMs-startedAt>=pattern.minMs) {
     // Time-invariant, discriminative decision over the whole attempt (all drills compete).
     if (goal && settled && distance(vector,attempt.baseline!)<extent*.3)
@@ -184,10 +201,17 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     // radius, with no extra time or travel. Never pad the capture itself.
     const end=outbound.at(-1)!;
     const segment=turn>=0 ? [...frames,end,end] : frames;
-    const decision=decide(id,segment,model,attempt.completeAt!==undefined?segment.filter(s=>s.timeMs<=attempt.completeAt!):segment);
+    const decision=decide(id,segment,model,attempt.completeAt!==undefined?segment.filter(s=>s.timeMs<=attempt.completeAt!):segment,inspection);
+    if(inspection) {
+      inspection.decision=decision;
+      inspection.why=decision.kind==="accepted"?"Распознано":decision.kind==="other"?"Ближе к "+decision.drill:
+        decision.incomplete==="path"?"Траектория слишком короткая":decision.incomplete==="stance"?"Стойка не завершена":"Нет уверенного совпадения";
+    }
     // A tentative split must never penalise an unfinished stroke.
-    if(turn>=0 && decision.kind!=="accepted")
+    if(turn>=0 && decision.kind!=="accepted") {
+      if(inspection) inspection.why="Проверка разворота · "+inspection.why+". Жду продолжения";
       return {...runtime,motion:{...attempt,samples,last:sample,lastTurn:timeMs,settledSince,quietSince}};
+    }
     if(decision.kind==='accepted') {
       // The frontal projection can make a return look like a new cut. Use
       // the same trained templates and margin to check the opposite direction.
@@ -198,12 +222,16 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
         const lastX = outbound.filter(s => s.timeMs >= outbound.at(-1)!.timeMs - (turn>=0?90:200)).map(s => s.vector[0]).sort((a,b) => a-b);
         const fromX = attempt.baseline![0], toX = lastX[Math.floor(lastX.length / 2)];
         const minTravel = id === 'zwerchhau' ? .22 : id === 'krumphau' ? .13 : 0;
-        if (minTravel && Math.abs(fromX) > .2 && (fromX - toX) * Math.sign(fromX) < minTravel)
+        if(inspection) inspection.inward={fromX,toX,minTravel};
+        if (minTravel && Math.abs(fromX) > .2 && (fromX - toX) * Math.sign(fromX) < minTravel) {
+          if(inspection) inspection.why="Недостаточный перенос кистей к центру";
           return {...runtime, motion: {...attempt, samples, last: sample, awaitMove: true,
             settledSince: undefined, message: 'Доведи движение рук до конца удара'}};
+        }
         const reverse = [...segment].reverse().map(s => ({ timeMs: timeMs - s.timeMs, features: s.features }));
         const seq = prepareSequence(reverse, model.pathScales, model.points);
         const back = seq && recognize(seq, model, model.templates.filter(t => t.drill === id));
+        if(inspection) inspection.reverseDistance=back?.bestDistance;
         if (back && back.bestDistance * model.margin < decision.distance)
           return fail('Похоже на возврат в стойку. Начни удар из исходного положения');
       }

@@ -22,6 +22,9 @@ const VideoRegressionPage = import.meta.env.DEV
   ? lazy(() => import("./pages/VideoRegressionPage").then(module => ({ default: module.VideoRegressionPage })))
   : null;
 
+const Diagnostics=typeof window!=="undefined" && new URLSearchParams(window.location.search).get("diagnostics")==="1"
+  ?lazy(()=>import("./diagnostics/Diagnostics")):null;
+
 export function App() {
   const location = useLocation();
   const [groups, setGroups] = useState<Catalog>([]);
@@ -44,6 +47,7 @@ export function App() {
   }, [location, groups]);
   return (
     <div className="app">
+      {Diagnostics && <Suspense fallback={null}><Diagnostics/></Suspense>}
       <header className="top manuscript-top">
         <Link className="brand" to="/">
           <span className="brand-mark">H</span>

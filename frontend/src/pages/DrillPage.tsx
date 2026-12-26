@@ -170,6 +170,10 @@ function IndependentDrill() {
     const issue = !framing.ready ? framing.message : handsLost
       ? !left && !right ? "Не вижу кисти · покажи руки в кадре" : "Кисти перекрылись · покажи обе руки"
       : elbowsHidden ? "Не вижу локти · покажи руки для калибровки" : undefined;
+    const info=sample.inspection;
+    if(info) Object.assign(info,{mode:trainingMode,drill:current.id,issue,facing,rawFacing,mirror:mirrorPreview,
+      stage:runtimeRef.current.motion?.phase??runtimeRef.current.state,checkpoint:runtimeRef.current.checkpointIndex,
+      expected:continuous?current.name:current.checkpoints[runtimeRef.current.checkpointIndex]?.title});
     setFrameIssue(issue);
     if (framing.message !== lastFraming.current) {
       lastFraming.current = framing.message;
@@ -186,7 +190,7 @@ function IndependentDrill() {
       const beforeState = next.state;
       next = stepDrill(next, current, {
         type: "sample",
-        timeMs: sample.timeMs,
+        timeMs: sample.timeMs,inspection:info,
         features: motionPatternFor(current.id) && trainingMode === "motion" ? sample.features : sample.smoothed,
         enoughSamples: !issue && (continuous ? sample.motionUsable ?? sample.usable : sample.enough),
         cameraView, mode: trainingMode,
@@ -203,6 +207,9 @@ function IndependentDrill() {
       }
     }
 
+    if(info) Object.assign(info,{next:next.motion?.phase??next.state,nextCheckpoint:next.checkpointIndex,
+      why:issue??(next.motion?.outcome?next.motion.message:info.why??next.motion?.message??next.state),
+      outcome:next.motion?.outcome,feedback:next.motion?.feedback});
     runtimeRef.current = next;
     setRuntime(next);
   }

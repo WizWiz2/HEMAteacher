@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, type SetStateAction, useEffect, useRef, useState } from "react";
 import { assistance, BRIEF_MS, corrections, CUT_COUNT, finish, resetCapture, RETRY_MS, RESULT_MS, revisit, skipPhase, startLesson, stepLesson, type Lesson } from "../drill/lesson";
 import type { Drill } from "../drill/types";
 import type { ReferenceSet } from "../follow/reference";
@@ -14,7 +14,14 @@ interface Props {
 }
 
 export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDone,onExit}:Props) {
-  const [s,set]=useState(initial);
+  // Commit each sample synchronously, even if React batches renders.
+  // The trace must observe exactly the transition used by the lesson.
+  const [s,render]=useState(initial);
+  const cursor=useRef(initial);
+  const set=useCallback((change:SetStateAction<Lesson>)=>{
+    cursor.current=typeof change==="function"?change(cursor.current):change;
+    render(cursor.current);
+  },[]);
   const [mirror,setMirror]=useState(false);
   const [ghost,setGhost]=useState(true);
   const [paused,setPaused]=useState(false);
@@ -30,9 +37,24 @@ export function LessonCapture({drill,refs,view,facing,initial,voice,onVoice,onDo
   const live=useLivePose(rawFacing,sample=>{
     seen.current=performance.now();
     if(stale)setStale(false);
-    if(paused || document.hidden)return;
-    set(old=>stepLesson(old,drill,{timeMs:sample.timeMs,smoothed:sample.smoothed,features:sample.features,
-      enough:sample.enough,view,issue:frameIssue(sample,old.stage==="cut")}));
+    const before=cursor.current, info=sample.inspection;
+    const issue=frameIssue(sample,before.stage==="cut");
+    if(info) {
+      const cue=guide(before,drill,view);
+      Object.assign(info,{mode:"lesson",drill:drill.id,stage:before.stage,phase:before.runtime.motion?.phase,
+        checkpoint:before.index,attempt:before.attempts.length+1,expected:cue.title,tip:cue.line,
+        mirror,facing,rawFacing,issue,paused,elapsedMs:before.elapsed});
+    }
+    if(paused || document.hidden) {if(info) info.why="Пауза";return;}
+    const after=stepLesson(before,drill,{timeMs:sample.timeMs,smoothed:sample.smoothed,features:sample.features,
+      enough:sample.enough,view,issue,inspection:info});
+    if(info) {
+      const cue=guide(after,drill,view);
+      Object.assign(info,{next:after.stage,nextPhase:after.runtime.motion?.phase,shown:after.issue??cue.title,
+        attempts:after.attempts.length,retries:after.retries,marks:after.marks,
+        why:after.issue??after.retryNote??info.why??cue.line});
+    }
+    set(after);
   },{cameraView:view,trackingMode:"full_body",targetPose:cp.targetPose,projectedCheckpoint:true,
     smoothingMs:cp.smoothingMs??100,targetGhost:ghost && (phase||guard)});
   const {start,live:stream,phase:camera,cameraFacingMode,requestedCamera}=live;

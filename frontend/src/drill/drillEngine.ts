@@ -1,10 +1,10 @@
 import { MAX_GAP_MS, motionPatternFor, stepContinuous } from "./continuousMotion";
-import { matchCheckpoint } from "./checkpointMatcher";
+import { matchCheckpoint, checkpointConstraints } from "./checkpointMatcher";
 import type { Drill, DrillRuntime } from "./types";
 
 export type DrillEvent =
   | { type: "quality"; ok: boolean }
-  | { type: "sample"; timeMs: number; features: Record<string, number> | null; enoughSamples: boolean; cameraView?: "side" | "front"; mode?: "motion" | "poses" }
+  | { type: "sample"; inspection?:import("../diagnostics/bridge").Inspection; timeMs: number; features: Record<string, number> | null; enoughSamples: boolean; cameraView?: "side" | "front"; mode?: "motion" | "poses" }
   | { type: "retry" };
 
 export function createDrillRuntime(): DrillRuntime {
@@ -34,7 +34,7 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
   }
   if (runtime.state === "completed" || runtime.state === "failed" || event.type !== "sample") return runtime;
   if (motionPatternFor(drill.id) && event.mode !== "poses") {
-    return stepContinuous(runtime, drill.id, event.timeMs, event.features, event.enoughSamples, drill.checkpoints.length, event.cameraView === "front" ? "front" : "side", drill.recognition);
+    return stepContinuous(runtime, drill.id, event.timeMs, event.features, event.enoughSamples, drill.checkpoints.length, event.cameraView === "front" ? "front" : "side", drill.recognition,event.inspection);
   }
   const checkpoint = drill.checkpoints[runtime.checkpointIndex];
   if (!checkpoint) return runtime;
@@ -62,6 +62,19 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
   if (strike && matched.match.features.hand_center_y?.passed === false) {
     matched.match.passed = false;
     matched.state.validSince = null;
+  }
+  if (event.inspection) {
+    const match=matched.match;
+    const heldMs=matched.state.validSince==null ? 0 : event.timeMs-matched.state.validSince;
+    const threshold=checkpoint.passThreshold??.70;
+    const missing=checkpoint.requiredFeatures?.filter(k=>!match.features[k]?.passed)??[];
+    event.inspection.pose={title:checkpoint.title,threshold,holdMs:checkpoint.holdMs,heldMs,
+      constraints:checkpointConstraints(checkpoint),missing,match,moved:!!moved,gap,enough:event.enoughSamples};
+    event.inspection.why=event.inspection.nearerGuard===false ? "Кисти ближе к завершению, чем к стойке" :
+      !event.enoughSamples ? "Мало достоверных кадров" : !moved ? "Нет перехода от предыдущей позы" :
+      match.passed ? "Поза зачтена" : missing.length ? "Вне допуска · "+missing.join(", ") :
+      strike && match.features.hand_center_y?.passed===false ? "Высота кистей вне допуска" :
+      match.passScore<threshold ? "Оценка ниже порога" : "Удерживай позу";
   }
   if (!matched.match.passed) {
     return { ...runtime, waitingForChange: Boolean(prev && hands && !moved && event.enoughSamples), lastPoseMs: event.timeMs, match: matched.match, validSince: matched.state.validSince };

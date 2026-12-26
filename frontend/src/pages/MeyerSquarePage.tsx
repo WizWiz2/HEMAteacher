@@ -95,11 +95,18 @@ export function MeyerSquarePage() {
 
   const onSample = useCallback((sample: LiveSample) => {
     const state = runRef.current, settings = currentRef.current;
+    const info=sample.inspection;
+    if(info) Object.assign(info,{mode:"meyer",stage:state.phase,expected:state.phase==="running"
+      ?state.sequence[state.index]:SECTORS[Object.keys(settings.calibration).length],promptAt:state.promptAt,
+      why:settings.captured?"Жду подтверждения":"Жду направления рук"});
     if (!settings.camera || settings.captured || !["ready", "completed", "running"].includes(state.phase)) return;
     const vector = detector.current.push(sample.raw);
     if (!vector) return;
+    if(info) info.vector=vector;
     if (!SECTORS.every(s => settings.calibration[s])) {
+      if(info) info.why="Калибровка направления";
       if (!distinctDirection(settings.calibration, vector)) {
+        if(info) info.why="Слишком похоже на другое направление";
         setMessage("Это движение слишком похоже на уже записанное. Попробуй другую диагональ или тренируйся без камеры.");
         return;
       }
@@ -108,6 +115,8 @@ export function MeyerSquarePage() {
     }
     if (state.phase !== "running") return;
     const sector = classifyDirection(settings.calibration, vector);
+    if(info) Object.assign(info,{sector,why:!sector?"Неясное направление":vector.onsetAt<state.promptAt?
+      "Начало до команды":sector===state.sequence[state.index]?"Сектор совпал":"Другой сектор"});
     if (!sector || vector.onsetAt < state.promptAt) {setMessage("Направление рук не удалось различить."); return;}
     let next = recordAttempt(state, sector, vector.onsetAt);
     const matched = sector === state.sequence[state.index];

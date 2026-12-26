@@ -116,8 +116,15 @@ export function FollowAlongPage() {
     const f = handsMissing ? lastFraming.current.f : sample.motionFraming ?? sample.framing;
     setFraming(prev => (prev === f.message ? prev : f.message));
     const usable = sample.motionUsable ?? sample.usable;
+    const info=sample.inspection;
+    if(info) Object.assign(info,{mode:"follow",drill:settings.current.drill,stage:sessionRef.current,
+      phase:counter.current.phase,expected:settings.current.drill,issue:usable?undefined:f.message});
     if (sessionRef.current !== "running") return;
+    const returns=counter.current.returns;
     const rep = counter.current.push({timeMs: sample.timeMs, features: usable ? sample.features : null});
+    if(info) Object.assign(info,{nextPhase:counter.current.phase,rep,count:counter.current.reps.length,
+      why:!usable?f.message:rep?"Повтор засчитан":returns!==counter.current.returns?"Возврат в стойку":
+        counter.current.phase==="moving"?"Жду завершения движения":counter.current.phase==="ready"?"Жду начала движения":"Жду устойчивой стойки"});
     setPhase(prev => (prev === counter.current.phase ? prev : counter.current.phase));
     if (rep) {
       setReps([...counter.current.reps]);

@@ -1,0 +1,59 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>HEMA · Разбор записи</title>
+<style>
+*{box-sizing:border-box}body{background:#f5e9cf;color:#301e13;margin:2vw;font:17px/1.4 Georgia,serif}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:2vw}
+h1,h2{margin:.4em 0}h2{font-size:1.3rem;color:#832e1b}
+video{width:100%;max-height:65vh;background:#201b19}
+button,input{padding:.45em;color:inherit;background:#fff9eb;border:1px solid #96714e;font:inherit;cursor:pointer}
+button:hover{background:#e5c590}#events{max-height:36vh;overflow:auto}
+#events button{display:block;text-align:left;width:100%}
+#events button.active{color:white;background:#803027}pre{font:14px/1.55 monospace;white-space:pre-wrap}
+small{display:block;margin:.5rem 0} @media(max-width:780px){main{display:block}}
+</style>
+<h1>Разбор тренировки</h1>
+<main><section>
+<video id="film" src="./CAMERA_FILE" controls playsinline preload="auto" muted></video>
+<div><button id="prev">← Кадр анализа</button> <button id="next">Кадр анализа →</button>
+<button id="slow">½ скорости</button></div>
+<small>Сдвиг журнала, мс <input type="number" id="offset" min="-5000" max="5000" step="50" value="0"> · Положительное значение показывает более поздние данные.</small>
+<small>Камера записана без зеркального отражения интерфейса. Таймкоды приблизительные. Измерения и координаты суставов есть в trace.json.</small>
+</section>
+<section><strong id="stamp"></strong><h2 id="expected"></h2>
+<div id="why"></div><pre id="detail"></pre><h2>События</h2><div id="events"></div></section></main>
+<script type="application/json" id="data">TIMELINE_JSON</script>
+<script>
+const el=id=>document.getElementById(id),v=el("film"),rows=JSON.parse(el("data").textContent),events=[];
+let i=0,active;
+const time=t=>Math.floor(t/60000)+":"+String(Math.floor(t/1000)%60).padStart(2,"0")+"."+String(t%1000).padStart(3,"0");
+function jump(n){if(!rows.length)return;v.pause();v.currentTime=Math.max(0,rows[Math.max(0,Math.min(n,rows.length-1))].t-Number(el("offset").value))/1000;render()}
+function render(){
+ if(!rows.length){el("why").textContent="Нет кадров анализа. Проверь запуск распознавания.";return}
+ const t=Math.round(v.currentTime*1000)+Number(el("offset").value);
+ while(i>0 && rows[i].t>t)i--;
+ while(i+1<rows.length && rows[i+1].t<=t)i++;
+ const r=rows[i],gap=t-r.t>400||t<r.t;
+ el("stamp").textContent=time(r.t)+" · "+r.stage;
+ el("expected").textContent=t<r.t?"До начала анализа":gap?"Нет свежего кадра анализа":"Задание · "+(r.expected||"—");
+ el("why").textContent=gap?"Последний доступный кадр указан выше.":r.why;
+ if(t<r.t)el("why").textContent="Жду первый кадр.";
+ el("detail").textContent=gap?"":[...r.details,"Между кадрами "+r.gapMs+" мс · обработка "+r.delay+" мс"].join("\n");
+ const current=events.findLast(e=>e.index<=i);
+ if(current!==active){active?.classList.remove("active");current?.classList.add("active");active=current}
+}
+rows.forEach((r,n)=>{
+ const p=rows[n-1];
+ if(p && !r.change && p.stage===r.stage && p.why===r.why && r.gapMs<=400)return;
+ const b=document.createElement("button");b.index=n;b.textContent=time(r.t)+"  "+(r.gapMs>400?"Перерыв "+r.gapMs+" мс · ":"")+r.why;
+ b.onclick=()=>jump(n);el("events").append(b);events.push(b);
+});
+el("prev").onclick=()=>jump(i-1);el("next").onclick=()=>jump(i+1);
+el("slow").onclick=()=>{v.playbackRate=v.playbackRate===1 ? .5 : 1;el("slow").textContent=v.playbackRate===1?"½ скорости":"Обычная скорость"};
+el("offset").oninput=render;
+v.onseeked=v.ontimeupdate=render;
+v.onplay=()=>{function tick(){render();if(!v.paused)requestAnimationFrame(tick)}tick()};
+v.onerror=()=>{el("why").textContent="Распакуй весь ZIP в одну папку и открой review.html в браузере, где сделана запись."};
+render();
+</script></html>

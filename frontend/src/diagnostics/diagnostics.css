@@ -1,0 +1,8 @@
+.diag {position:fixed;z-index:2147483647;bottom:max(.75rem,env(safe-area-inset-bottom));right:.75rem;
+ display:flex;flex-wrap:wrap;align-items:center;gap:.48rem;padding:.75rem;max-width:min(25rem,calc(100vw - 1.5rem));
+ border:3px double #e2bd7e;background:#30241cf7;color:#fff2da;font:16px/1.25 Georgia,serif;box-shadow:0 3px 12px #25100644}
+.diag input {display:block;max-width:100%;color:inherit;margin-top:.5rem}
+.diag button,.diag a {font:inherit;color:#321913;background:#f6e3c1;min-height:2.15rem;padding:.35rem .6rem;border:1px solid #d9b375;cursor:pointer}
+.diag button:hover,.diag a:hover {background:#ffeeca;color:#842415}
+.diag-recording {background:#821e16;padding:.45rem .65rem}
+.diag small {width:100%;font-size:.9rem}

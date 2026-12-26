@@ -229,7 +229,7 @@ export const COMPLETE_PATH_RATIO = 0.85;
 
 /** Decide for the drill the user selected. tempoSamples: the part of the attempt the tempo is measured on (default:
  *  all samples), e.g. up to the settle at which the whole movement was already observed. */
-export function decide(selected: string, samples: TimedFeatures[], m: RecognitionModel, tempoSamples = samples): Decision {
+export function decide(selected: string, samples: TimedFeatures[], m: RecognitionModel, tempoSamples = samples, inspection?:import("../diagnostics/bridge").Inspection): Decision {
   const seq = prepareSequence(samples, m.pathScales, m.points);
   const r = seq && recognize(seq, m);
   if (!r) return { kind: "unknown" };
@@ -260,6 +260,10 @@ export function decide(selected: string, samples: TimedFeatures[], m: Recognitio
   const pathRatio = typical ? sequencePath(seq!,m.pathScales)/typical : NaN;
   const incomplete = pathRatio < (matchesDemo ? COMPLETE_PATH_RATIO : m.minPathRatio?.[selected] ?? 0) ? "path" as const
     : endStanceRatio(samples) < (m.minEndStance?.[selected] ?? 0) ? "stance" as const : undefined;
+  if(inspection) inspection.classifier={selected,best:r.best,distances:r.distances,own,rival,
+    maxDistance:accept(selected),margin:m.margin,requiredRival:own*m.margin,pathRatio,
+    requiredPathRatio:matchesDemo?COMPLETE_PATH_RATIO:m.minPathRatio?.[selected]??0,
+    reference:!!matchesDemo,incomplete};
   if (r.best === selected && own <= accept(selected) && rival >= own * m.margin && !incomplete) {
     const durationMs = activeDurationMs(tempoSamples, m.pathScales);
     const tempo = m.typicalMs[selected] ? durationMs / m.typicalMs[selected] : 1;

@@ -1,3 +1,4 @@
+import { cameraClosed, cameraReady, deliver, type Inspection } from "../diagnostics/bridge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PoseFrame } from "../types";
 import type { TargetPose, TrackingMode, WeaponMarkers, WeaponTrackingMode } from "../drill/types";
@@ -13,6 +14,7 @@ import { cameraErrorName, listCameras, openCameraStream, type PhysicalCamera } f
 export type { PhysicalCamera } from "./cameraStream";
 
 export interface LiveSample {
+  inspection?: Inspection;
   cameraView?: CameraView;
   timeMs: number;
   raw: RawPose;
@@ -80,6 +82,7 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
       return;
     }
     detectorRef.current?.stop();
+    cameraClosed(streamRef.current);
     streamRef.current?.getTracks().forEach(track => track.stop());
     streamRef.current = null;
     video.pause();
@@ -120,7 +123,7 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
       }
 
       draw(canvas, video, raw, weapon, active.targetGhost ? active.targetPose ?? null : null, facingRef.current, smoothedScale, active.cameraView ?? "side");
-      onSampleRef.current({...sample, weapon});
+      deliver(streamRef.current,{...sample,weapon},onSampleRef.current,facingRef.current,active.smoothingMs??100);
     });
 
     let stage: "camera" | "playback" | "detector" = "camera";
@@ -142,6 +145,7 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
       await detector.start(video);
       if (currentRequest !== requestId.current) return;
       setPhase("ready");
+      cameraReady(stream);
       void refreshCameras();
     } catch (reason) {
       if (currentRequest !== requestId.current) return;
@@ -151,6 +155,7 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
       setLive(false);
       setPhase("idle");
       detector.stop();
+      cameraClosed(streamRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
       video.srcObject = null;
@@ -179,6 +184,7 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
     requestId.current++;
     detectorRef.current?.stop();
     detectorRef.current = null;
+    cameraClosed(streamRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     actualCameraRef.current = null;
@@ -198,6 +204,7 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
       mounted.current = false;
       requestId.current++;
       detectorRef.current?.stop();
+      cameraClosed(streamRef.current);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
       navigator.mediaDevices?.removeEventListener?.("devicechange", refreshCameras);
