@@ -33,6 +33,7 @@ export interface LivePoseOptions {
   weaponTracking?: WeaponTrackingMode;
   targetPose?: TargetPose | null;
   targetGhost?: boolean;
+  projectedCheckpoint?: boolean;
   cameraView?: CameraView;
 }
 
@@ -97,7 +98,8 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
     }
     const detector = new MediaPipeLivePose();
     detectorRef.current = detector;
-    const processor = new LiveSampleProcessor();
+    let processor = new LiveSampleProcessor();
+    let sampleKey = "";
     const markerCanvas = document.createElement("canvas");
     let lastWeaponAt = 0;
     let weapon: WeaponMarkers | null = null;
@@ -105,7 +107,9 @@ export function useLivePose(facing: Facing, onSample: (sample: LiveSample) => vo
     detector.onPose((raw) => {
       const active = optionsRef.current;
       const trackingMode = active.trackingMode ?? "full_body";
-      const sample = processor.process(raw, facingRef.current, trackingMode, active.cameraView ?? "side", active.smoothingMs ?? 100);
+      const key = [facingRef.current,trackingMode,active.cameraView,active.projectedCheckpoint].join("/");
+      if (sampleKey !== key) { processor = new LiveSampleProcessor(); sampleKey = key; }
+      const sample = processor.process(raw, facingRef.current, trackingMode, active.cameraView ?? "side", active.smoothingMs ?? 100, active.projectedCheckpoint);
       const smoothedScale = processor.scale.current();
 
       if (active.weaponTracking === "optional" && raw.timestampMs - lastWeaponAt >= 90) {

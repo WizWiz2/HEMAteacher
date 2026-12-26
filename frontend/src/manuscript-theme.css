@@ -421,3 +421,29 @@ a:focus-visible, summary:focus-visible, button:focus-visible {outline:3px solid 
   .nav-menu summary {min-width:69px; gap:6px; padding-inline:6px;}
   .nav-menu nav {width:calc(100vw - 42px);}
 }
+
+/* The same master frame is used in the storyboard, detail and beside the camera. */
+.reference-still {display:block; width:100%; height:auto; aspect-ratio:4/5; max-height:62vh; background:#ecd7ae;}
+.mirror-stills .reference-still {transform:scaleX(-1);}
+.checkpoint-storyboard .story-frame:hover:not(:disabled) {background:var(--paper-light);}
+.checkpoint-storyboard:has(.reference-still) .story-frame .target-pose-svg.engraving,
+.story-frame .reference-still {height:clamp(155px,16vw,210px); aspect-ratio:auto;}
+.story-detail .reference-still {max-height:50vh;}
+.mobile-target-peek .reference-still {max-height:24vh;}
+.practice-switch {display:grid;gap:.5rem;}
+.practice-switch p {margin:0;line-height:1.5;}
+.practice-switch strong {margin-right:.7em;color:var(--rubric-dark);}
+.practice-switch button[aria-pressed=true] {background:var(--rubric);color:var(--paper-light);}
+.practice-inline,.lesson-link {background:none;box-shadow:none;border:0;border-bottom:1px solid currentColor;color:var(--rubric-dark);padding:.1rem 0;font:700 1rem var(--body-font);margin-inline-start:.8rem;}
+.practice-switch button.practice-inline:hover:not(:disabled),.lesson-link:hover {background:transparent;color:var(--rubric);border-color:var(--rubric);}
+.practice-one {width:100%;margin:0 0 .65rem;}
+.coach-overlay progress {accent-color:var(--green-ink);width:min(100%,18rem);}
+.index-section > div:first-child p {font-size:1rem;line-height:1.35;margin:.5rem 0 0;}
+@media (max-width:700px) {
+  .checkpoint-storyboard:has(.reference-still) .story-frame {flex-basis:142px;}
+  .checkpoint-storyboard:has(.reference-still) .story-frame .target-pose-svg.engraving,
+  .story-frame .reference-still {height:145px;}
+  .practice-switch .training-controls {justify-content:flex-start;gap:6px;}
+  .practice-switch .training-controls button {padding:.65rem .5rem;font-size:.95rem;}
+  .practice-switch .lesson-link {margin:0;}
+}

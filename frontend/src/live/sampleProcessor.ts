@@ -12,10 +12,15 @@ export const FRONT_APPROACH = 2;
 export class LiveSampleProcessor {
   readonly scale = new TorsoScale();
   private history: TimedSample[] = [];
-  process(raw: RawPose, facing: Facing, trackingMode: TrackingMode, cameraView: CameraView, smoothingMs = 100) {
+  process(raw: RawPose, facing: Facing, trackingMode: TrackingMode, cameraView: CameraView, smoothingMs = 100, projected = false) {
     const size = this.scale.push(torsoPixels(raw));
     const normalized = size ? normalizePose(raw, facing, size, .42, cameraView) : null;
-    const features = normalized ? liveFeatures(normalized.landmarks) : null;
+    // Compare projected reference frames and detections in the same plane.
+    // Keep 3D landmarks for calibration and all original motion models.
+    const points = normalized?.landmarks;
+    const flat = projected && cameraView === "side" && points
+      ? Object.fromEntries(Object.entries(points).map(([k,p]) => [k,{...p,z:0}])) : points;
+    const features = flat ? liveFeatures(flat) : null;
     if (features && size) features.torso_px = size;
     if (features && size && cameraView === "front") {
       // Front camera: walking toward the camera makes the body larger in the image. root_x is the fore/aft proxy

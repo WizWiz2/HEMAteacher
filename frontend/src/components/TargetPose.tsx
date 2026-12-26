@@ -1,3 +1,4 @@
+import { ReferenceStill, type stillBounds } from "./ReferenceStill";
 import type { LiveCue } from "../drill/feedback";
 import { targetPoseFor } from "../drill/posePresets";
 import type { Checkpoint, TargetPose as TargetPoseData } from "../drill/types";
@@ -35,6 +36,7 @@ export function TargetPose({
   cue,
   calibrating = false,
   thumbnail = false,
+  bounds,
 }: {
   checkpoint: Checkpoint;
   facing: Facing;
@@ -42,6 +44,7 @@ export function TargetPose({
   cue?: LiveCue | null;
   calibrating?: boolean;
   thumbnail?: boolean;
+  bounds?: ReturnType<typeof stillBounds>;
 }) {
   const pose = checkpoint.targetPose ?? targetPoseFor(checkpoint.targetPoseId);
   const correction = cue && !cue.ok ? cue : null;
@@ -51,7 +54,9 @@ export function TargetPose({
 
   return (
     <figure className={`target-card manuscript-panel ${correction || calibrating ? "target-guiding" : ""}`}>
-      {pose ? (
+      {pose?.frame ? (
+        <ReferenceStill bounds={bounds} frame={pose.frame} view={cameraView} facing={facing} title={checkpoint.title} focus={correction?.name} />
+      ) : pose ? (
         <EngravingPose
           pose={pose}
           thumbnail={thumbnail}

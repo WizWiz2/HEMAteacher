@@ -52,7 +52,7 @@ export function HomePage({groups, error}: {groups: Catalog; error: string | null
         {error && <p className="error" role="alert">{error}</p>}
         {!groups.length && !error && <p role="status">Загружаю упражнения…</p>}
         {groups.map(group => <section className="index-section" key={group.id} id={group.id} tabIndex={-1}>
-          <div><span className="rubric">{group.rubric}</span><h3>{group.name}</h3></div>
+          <div><span className="rubric">{group.rubric}</span><h3>{group.name}</h3>{group.id === "meisterhau" && <p>Разучи фазы, затем проверь один удар целиком.</p>}</div>
           <div className="index-lessons">
             {group.items.map(d => <Link className="index-lesson" key={d.id} to={d.path}>
               <div><h4>{d.name}</h4><span>{phases(d.checkpoints.length)}</span></div>

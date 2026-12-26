@@ -10,6 +10,10 @@ export interface FramingAssessment {
 
 const LABELS: Record<string, string> = {
   nose: "голову",
+  left_elbow: "левый локоть", right_elbow: "правый локоть",
+  left_hip: "таз слева", right_hip: "таз справа",
+  left_shoulder: "левое плечо", right_shoulder: "правое плечо",
+  left_knee: "левое колено", right_knee: "правое колено",
   left_wrist: "левую кисть",
   right_wrist: "правую кисть",
   left_ankle: "левую стопу",

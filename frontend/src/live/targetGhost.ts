@@ -27,7 +27,7 @@ export function projectTargetGhost(
   const face = facing === "right" ? 1 : -1;
 
   const project = (x: number, y: number, z = 0): ScreenPoint => {
-    const horizontal = cameraView === "front" ? -z : x * face;
+    const horizontal = cameraView === "front" ? (target.frame ? x : -z) : x * face;
     const px = rootX + horizontal * torsoScalePx;
     const py = rootY - y * torsoScalePx;
     return [
@@ -43,7 +43,7 @@ export function projectTargetGhost(
 
   return {
     points,
-    sword: target.sword && cameraView === "side"
+    sword: target.sword && (cameraView === "side" || target.frame)
       ? {
           grip: project(target.sword.grip.x, target.sword.grip.y),
           tip: project(target.sword.tip.x, target.sword.tip.y),

@@ -2,6 +2,7 @@ import { frameCheck, frameRate, type FrameCheckItem } from "../follow/frameCheck
 import { activePoseDelegate } from "../live/poseLandmarker";
 import type { FramingAssessment } from "../live/framing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { ReturnLink } from "../components/ReturnLink";
 import { DRILL_NAMES, type MotionView } from "../drill/continuousMotion";
 import { useLivePose, type LiveSample } from "../live/useLivePose";
@@ -30,9 +31,11 @@ function similarityBand(sim: number): string {
 }
 
 export function FollowAlongPage() {
-  const [drill, setDrill] = useState("zornhau");
-  const [view, setView] = useState<MotionView>("front");
-  const [facing, setFacing] = useState<Facing>("right");
+  const [params] = useSearchParams();
+  const chosen = params.get("drill") ?? "";
+  const [drill, setDrill] = useState([...strikes,...steps].includes(chosen) ? chosen : "zornhau");
+  const [view, setView] = useState<MotionView>(params.get("view") === "side" ? "side" : "front");
+  const [facing, setFacing] = useState<Facing>(params.get("facing") === "left" ? "left" : "right");
   const [tempo, setTempo] = useState(0.75);
   const [illustrated, setIllustrated] = useState(true);
   const [atlas, setAtlas] = useState<Atlas | null>(null);
@@ -123,7 +126,9 @@ export function FollowAlongPage() {
     }
   }, [beep]);
 
-  const live = useLivePose(view === "front" ? "right" : facing, onSample, {cameraView: view, trackingMode: "full_body", targetGhost: false});
+  const [mirrorSide, setMirrorSide] = useState(false);
+  const rawFacing = mirrorSide ? (facing === "left" ? "right" : "left") : facing;
+  const live = useLivePose(view === "front" ? "right" : rawFacing, onSample, {cameraView: view, trackingMode: "full_body", targetGhost: false});
   // Pre-set frame check, refreshed twice a second while the camera is on and no set is running.
   useEffect(() => {
     if (!live.live || session === "running") return;
@@ -136,6 +141,7 @@ export function FollowAlongPage() {
   }, [live.live, session]);
 
   const mirrored = live.live && (live.cameraFacingMode ?? live.requestedCamera) === "user";
+  useEffect(() => setMirrorSide(mirrored), [mirrored]);
   const mirroredRef = useRef(mirrored);
   mirroredRef.current = mirrored;
 
@@ -151,7 +157,7 @@ export function FollowAlongPage() {
       clock.current.at = now;
       const elapsed = clock.current.position;
       const pose = poseAt(refs, clip, elapsed);
-      const flip = s.view === "side" && s.facing === "left";
+      const flip = s.view === "side" && ((s.facing === "left") !== mirroredRef.current);
       const rc = refCanvas.current;
       if (rc && bounds) {
         const ctx = prepare(rc);
@@ -214,8 +220,9 @@ export function FollowAlongPage() {
     <section className="manuscript-panel follow-heading">
       <span className="rubric">Nachmachen · за мастером</span>
       <h1>Повторяй за эталоном</h1>
-      <p>Выбери движение и повторяй его в заданном темпе. После каждого удара камера покажет, что получилось и что поправить.</p>
+      <p>Выполни серию в темпе эталона. Камера считает повторы и даёт подсказки после каждого удара.</p>
       <ReturnLink />
+      {isStrike(drill) && session !== "running" && <Link className="lesson-link" to={`/drills/${drill}?view=${view}&facing=${facing}`}>Разобрать {drillName(drill)} по фазам</Link>}
     </section>
 
     <section className="follow-picker" aria-label="Упражнение">

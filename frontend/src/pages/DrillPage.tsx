@@ -1,8 +1,10 @@
 import { motionPatternFor } from "../drill/continuousMotion";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { drillDescription } from "../catalog";
+import { loadReferences, type ReferenceSet } from "../follow/reference";
+import { withReferencePhases, isolatePose, holdText } from "../drill/referencePhases";
+import { drillDescription, strikes } from "../catalog";
 import { ReturnLink, Unavailable } from "../components/ReturnLink";
-import { useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { getDrill } from "../api";
 import { CheckpointStoryboard } from "../components/CheckpointStoryboard";
 import { LiveFeedback } from "../components/LiveFeedback";
@@ -25,13 +27,23 @@ import { useLivePose, type LiveSample } from "../live/useLivePose";
 import { DrillResultPage, formatElapsed } from "./DrillResultPage";
 
 export function DrillPage() {
-  const [trainingMode, setTrainingMode] = useState<"motion" | "poses">("motion");
   const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  const strike = strikes.includes(id);
+  const canIsolate = strike || id === "guards-basic";
+  const [trainingMode, setTrainingMode] = useState<"motion" | "poses">(canIsolate ? "poses" : "motion");
+  const [single, setSingle] = useState<number | null>(null);
+  const [refs, setRefs] = useState<ReferenceSet | null>(null);
+  const preview = useRef(false);
+  const [frameIssue, setFrameIssue] = useState<string>();
+  const [passed, setPassed] = useState<string>();
+  const noticeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
   const [drill, setDrill] = useState<Drill | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<DrillRuntime>(createDrillRuntime());
-  const [facing, setFacing] = useState<Facing>("right");
-  const [cameraView, setCameraView] = useState<CameraView>("side");
+  const [facing, setFacing] = useState<Facing>(params.get("facing") === "left" ? "left" : "right");
+  const [cameraView, setCameraView] = useState<CameraView>(params.get("view") === "front" ? "front" : "side");
   const [mirrorPreview, setMirrorPreview] = useState(false);
   const [cameraExpanded, setCameraExpanded] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -55,8 +67,9 @@ export function DrillPage() {
   bodyProfileRef.current = bodyProfile;
 
   useEffect(() => {
-    getDrill(id)
-      .then((value) => {
+    Promise.all([getDrill(id), canIsolate ? loadReferences() : null])
+      .then(([value, references]) => {
+        setRefs(references);
         setDrill(value);
         setRuntime(createDrillRuntime());
         setWeaponMarkersEnabled(false);
@@ -79,10 +92,14 @@ export function DrillPage() {
   }, [cameraExpanded]);
 
   const personalizedDrill = useMemo(() => personalizeDrill(drill, bodyProfile), [drill, bodyProfile]);
-  const activeDrill = useMemo(
-    () => adaptDrillForCameraView(personalizedDrill, cameraView),
-    [personalizedDrill, cameraView],
-  );
+  const lesson = useMemo(() => {
+    const adapted = adaptDrillForCameraView(personalizedDrill, cameraView);
+    return adapted && refs ? withReferencePhases(adapted,refs,cameraView) : adapted;
+  },[personalizedDrill,cameraView,refs]);
+  const activeDrill = useMemo(() => lesson && single !== null ? isolatePose(lesson,single) : lesson, [lesson,single]);
+  const continuous = Boolean(motionPatternFor(id)) && trainingMode === "motion";
+  // Direction buttons refer to the user's preview. The detector sees the original pixels.
+  const rawFacing = cameraView === "side" && mirrorPreview ? (facing === "right" ? "left" : "right") : facing;
   drillRef.current = activeDrill;
 
   useEffect(() => scheduleAttemptRetry(runtime.state, () => {
@@ -98,13 +115,14 @@ export function DrillPage() {
   const targetPose = checkpoint?.targetPose ?? targetPoseFor(checkpoint?.targetPoseId);
 
   const live = useLivePose(
-    facing,
+    rawFacing,
     (sample) => onSample(sample),
     {
       smoothingMs,
       trackingMode,
       weaponTracking: activeWeaponTracking,
       targetPose,
+      projectedCheckpoint: !continuous && !!targetPose?.frame,
       targetGhost: targetGhostEnabled && (!motionPatternFor(id) || trainingMode === "poses" || runtime.state === "calibrating"),
       cameraView,
     },
@@ -118,7 +136,7 @@ export function DrillPage() {
 
   function onSample(sample: LiveSample) {
     const current = drillRef.current;
-    if (!current) return;
+    if (!current || preview.current) return;
 
     const calibrated = calibratorRef.current.push(sample, current.trackingMode ?? "full_body", bodyProfileRef.current);
     if (!profileRefinedRef.current && calibratorRef.current.refined) {
@@ -130,6 +148,18 @@ export function DrillPage() {
     }
 
     const framing = trainingMode === "motion" && motionPatternFor(current.id) && runtimeRef.current.state !== "calibrating" ? sample.motionFraming ?? sample.framing : sample.framing;
+    const needsHands = strike || current.category === "guards";
+    const visible = (side: string, joint = "wrist") => {
+      const point = sample.raw.landmarks[side+"_"+joint];
+      return point && point.visibility >= .42 && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+    };
+    const left = visible("left"), right = visible("right");
+    const handsLost = needsHands && (continuous ? !left && !right : !left || !right);
+    const elbowsHidden = !calibratorRef.current.refined && !visible("left","elbow") && !visible("right","elbow");
+    const issue = !framing.ready ? framing.message : handsLost
+      ? !left && !right ? "Не вижу кисти · покажи руки в кадре" : "Кисти перекрылись · покажи обе руки"
+      : elbowsHidden ? "Не вижу локти · покажи руки для калибровки" : undefined;
+    setFrameIssue(issue);
     if (framing.message !== lastFraming.current) {
       lastFraming.current = framing.message;
       setFramingMessage(framing.message);
@@ -147,10 +177,15 @@ export function DrillPage() {
         type: "sample",
         timeMs: sample.timeMs,
         features: motionPatternFor(current.id) && trainingMode === "motion" ? sample.features : sample.smoothed,
-        enoughSamples: motionPatternFor(current.id) && trainingMode === "motion" ? sample.motionUsable ?? sample.usable : sample.enough,
+        enoughSamples: !issue && (continuous ? sample.motionUsable ?? sample.usable : sample.enough),
         cameraView, mode: trainingMode,
       });
       if ((!(motionPatternFor(current.id) && trainingMode === "motion") && next.checkpointIndex !== beforeIndex) || (beforeState !== next.state && next.state === "completed")) {
+        if (!continuous && next.checkpointIndex !== beforeIndex) {
+          setPassed(current.checkpoints[beforeIndex].title);
+          window.clearTimeout(noticeTimer.current);
+          noticeTimer.current = window.setTimeout(() => setPassed(undefined), 1100);
+        }
         chime();
         setFlash(true);
         window.setTimeout(() => setFlash(false), 350);
@@ -161,23 +196,35 @@ export function DrillPage() {
     setRuntime(next);
   }
 
-  function changeCameraView(nextView: CameraView) {
-    if (nextView === cameraView) return;
-    setCameraView(nextView);
-    setWeaponMarkersEnabled(false);
+  function restart() {
+    const next = createDrillRuntime();
     calibratorRef.current.reset();
     profileRefinedRef.current = false;
-    const next = createDrillRuntime();
+    lastFraming.current = "";
+    setFramingReady(false);
+    setFramingMessage("ПОКАЖИСЬ КАМЕРЕ");
+    setFrameIssue(undefined);
+    setPassed(undefined);
     runtimeRef.current = next;
     setRuntime(next);
   }
 
+  function chooseMode(mode: "motion" | "poses", selected: number | null = null) {
+    if (trainingMode === mode && single === selected && runtimeRef.current.state !== "completed") return;
+    setTrainingMode(mode);
+    setSingle(selected);
+    restart();
+  }
+
+  function changeCameraView(nextView: CameraView) {
+    if (nextView === cameraView) return;
+    setCameraView(nextView);
+    setWeaponMarkersEnabled(false);
+    restart();
+  }
+
   async function switchPhysicalCamera() {
-    calibratorRef.current.reset();
-    profileRefinedRef.current = false;
-    const next = createDrillRuntime();
-    runtimeRef.current = next;
-    setRuntime(next);
+    restart();
     await live.switchCamera();
   }
 
@@ -196,27 +243,30 @@ export function DrillPage() {
     clearBodyProfile();
     setBodyProfile(null);
     bodyProfileRef.current = null;
-    calibratorRef.current.reset();
-    profileRefinedRef.current = false;
-    const next = createDrillRuntime();
-    runtimeRef.current = next;
-    setRuntime(next);
+    restart();
   }
 
   const weaponMatch = useMemo(
     () => cameraView === "side"
-      ? matchWeaponAngle(weaponMarkersEnabled ? weaponMarkers : null, targetPose, facing)
+      ? matchWeaponAngle(weaponMarkersEnabled ? weaponMarkers : null, targetPose, rawFacing)
       : { available: false, passed: false },
-    [cameraView, weaponMarkersEnabled, weaponMarkers, targetPose, facing],
+    [cameraView, weaponMarkersEnabled, weaponMarkers, targetPose, rawFacing],
   );
 
-  const continuous = Boolean(drill && motionPatternFor(drill.id)) && trainingMode === "motion";
-  const cue = continuous ? null : primaryCue(runtime.match);
+  const hold = !continuous && checkpoint && runtime.validSince != null && runtime.lastPoseMs != null
+    ? Math.min(1, (runtime.lastPoseMs - runtime.validSince) / checkpoint.holdMs) : undefined;
+  const hint = continuous || hold != null || runtime.waitingForChange ? null : primaryCue(runtime.match);
+  const frontHint = hint && !hint.ok && cameraView === "front" && targetPose?.frame;
+  const cue = frontHint && hint.name === "hand_center_x"
+    ? {...hint,text: (runtime.match?.features.hand_center_x.delta ?? 0) > 0 ? "КИСТИ К ПРАВОМУ ПЛЕЧУ" : "КИСТИ К ЛЕВОМУ ПЛЕЧУ"}
+    : frontHint && hint.name === "torso_angle" ? {...hint,text:"ВЫРОВНЯЙ НАКЛОН КОРПУСА"} : hint;
   const calibrationMessage = runtime.state === "calibrating" && framingReady && !anatomyReady
     ? "СТОЙ СПОКОЙНО · ОПРЕДЕЛЯЮ ПРОПОРЦИИ"
     : framingMessage;
   const spokenText = runtime.state === "completed"
     ? "Готово"
+    : frameIssue ? frameIssue
+    : passed ? passed + " зачтено"
     : runtime.state === "calibrating" && (!framingReady || !anatomyReady)
       ? calibrationMessage
       : continuous && runtime.motion
@@ -226,16 +276,18 @@ export function DrillPage() {
         : weaponMatch.available && !weaponMatch.passed
           ? "Поверни меч ближе к линии эталона"
           : null;
-  useCoachVoice(spokenText, voiceEnabled);
+  useCoachVoice(spokenText, voiceEnabled && live.live);
 
   if (error) return <Unavailable message={error} />;
   const elapsed = runtime.startedAt == null ? 0 : (runtime.finishedAt ?? now) - runtime.startedAt;
-  const total = drill?.checkpoints.length ?? 0;
+  const total = activeDrill?.checkpoints.length ?? 0;
+  const selected = single ?? runtime.checkpointIndex;
+  const poseLabel = single !== null ? "Отдельная поза" : "Разбор по фазам";
 
   return (
-    <main className={`stack drill-shell ${flash ? "pulse" : ""}`}>
+    <main className={`stack drill-shell ${flash ? "pulse" : ""} ${mirrorPreview && cameraView === "front" ? "mirror-stills" : ""}`}>
       {!drill && <p className="muted">Открываю упражнение…</p>}
-      {drill && (
+      {drill && lesson && (
         <>
           <section className="drill-heading manuscript-panel">
             <div>
@@ -244,25 +296,36 @@ export function DrillPage() {
               <h1 className={drill.category === "meisterhau" ? "latin-drill-title" : undefined}>{drill.name}</h1>
               <p>{drillDescription(drill)}</p>
             </div>
-            <div className="checkpoint-counter">
+            {continuous ? <span className="rubric">Одна попытка</span> : <div className="checkpoint-counter">
               <strong>{runtime.state === "completed" ? total : runtime.checkpointIndex + 1}</strong>
               <span>из {total}</span>
-            </div>
+            </div>}
+          </section>
+
+          <section className="practice-switch" aria-label="Как тренироваться">
+            {motionPatternFor(drill.id) && <div className="training-controls">
+              <button type="button" aria-pressed={!continuous && single === null} className={!continuous && single === null ? "active" : "ghost"} onClick={() => chooseMode("poses")}>Разбор по фазам</button>
+              <button type="button" aria-pressed={continuous} className={continuous ? "active" : "ghost"} onClick={() => chooseMode("motion")}>{strike ? "Удар целиком" : "Движение целиком"}</button>
+              <Link className="lesson-link" to={`/follow?drill=${id}&view=${cameraView}&facing=${facing}`}>Серия с эталоном</Link>
+            </div>}
+            {continuous ? <p>Выполни {strike ? "один удар" : "одно движение"} без пауз. Камера оценивает всю попытку. Отдельные позы здесь не засчитываются.</p>
+              : checkpoint && <p aria-live="polite"><strong>{poseLabel} · {checkpoint.title}</strong> {runtime.state === "completed" ? "✓ Готово" : <>Удерживай {holdText(checkpoint)}. {trackingMode === "upper_body" ? "В кадре должны быть голова, обе руки и таз." : "Встань в полный рост, чтобы были видны руки и стопы."}</>}
+                {canIsolate && single === null && <button className="practice-inline" onClick={() => chooseMode("poses",selected)}>Только {checkpoint.title}</button>}
+                {single !== null && <button className="practice-inline" onClick={() => chooseMode("poses")}>Ко всем фазам</button>}</p>}
           </section>
 
           <CheckpointStoryboard
-            drill={drill}
-            index={runtime.checkpointIndex}
+            drill={lesson}
+            index={selected}
+            continuous={continuous}
+            single={single !== null}
+            onPractice={canIsolate ? i=>chooseMode("poses",i) : undefined}
+            onPreview={open=>{preview.current=open;}}
             completed={runtime.state === "completed"}
             facing={facing}
             cameraView={cameraView}
           />
 
-          {drill && motionPatternFor(drill.id) && <div className="training-controls">
-            <button type="button" className={trainingMode === "motion" ? "active" : "ghost"} onClick={() => {setTrainingMode("motion");retry();}}>Движение целиком</button>
-            <button type="button" className={trainingMode === "poses" ? "active" : "ghost"} onClick={() => {setTrainingMode("poses");retry();}}>Разбор поз</button>
-            <span>{continuous ? "Выполни движение слитно, без пауз между фазами." : "Удерживай каждую позу отдельно."}</span>
-          </div>}
           <div className="training-controls">
             <div className="control-group">
               <span className="control-label">Ракурс анализа</span>
@@ -272,14 +335,14 @@ export function DrillPage() {
             {cameraView === "side" ? (
               <div className="control-group">
                 <span className="control-label">Направление</span>
-                <button type="button" className={facing === "left" ? "ghost active" : "ghost"} onClick={() => {setFacing("left");retry();}}>Лицом ←</button>
-                <button type="button" className={facing === "right" ? "ghost active" : "ghost"} onClick={() => {setFacing("right");retry();}}>Лицом →</button>
+                <button type="button" className={facing === "left" ? "ghost active" : "ghost"} onClick={() => {setFacing("left");restart();}}>Лицом ←</button>
+                <button type="button" className={facing === "right" ? "ghost active" : "ghost"} onClick={() => {setFacing("right");restart();}}>Лицом →</button>
               </div>
             ) : (
               <span className="view-reliability">Фронтальный режим · глубина оценивается мягче</span>
             )}
             <label className="toggle-control">
-              <input type="checkbox" checked={mirrorPreview} onChange={(event) => setMirrorPreview(event.target.checked)} />
+              <input type="checkbox" checked={mirrorPreview} onChange={(event) => {setMirrorPreview(event.target.checked);if(cameraView === "side") restart();}} />
               <span>Зеркало</span>
             </label>
             <label className="toggle-control">
@@ -370,8 +433,14 @@ export function DrillPage() {
               </div>
               <LiveFeedback
                 match={runtime.match}
+                frameIssue={frameIssue}
+                hold={hold}
+                correction={cue?.text}
+                phasePassed={passed}
+                waitingForChange={runtime.waitingForChange}
+                poseTitle={checkpoint?.title}
                 enough={runtime.state !== "calibrating" && runtime.match != null}
-                framingMessage={calibrationMessage}
+                framingMessage={runtime.state === "calibrating" ? calibrationMessage : "Удерживай позу · собираю кадры"}
                 calibrating={runtime.state === "calibrating"}
                 weapon={weaponMatch}
                 completed={runtime.state === "completed"}
@@ -383,8 +452,8 @@ export function DrillPage() {
                   {cameraView === "front" ? "Спереди" : "Сбоку"} · {trackingMode === "upper_body" ? "верх тела" : "всё тело"}
                   {live.live ? ` · ${(live.cameraFacingMode ?? live.requestedCamera) === "user" ? "селфи" : "основная камера"}` : ""}
                 </span>
-                <span className={runtime.state === "completed" || (framingReady && anatomyReady) ? "status-ok" : "status-warn"}>
-                  {runtime.state === "completed" ? "УПРАЖНЕНИЕ · ГОТОВО" : calibrationMessage}
+                <span className={runtime.state === "completed" || (framingReady && anatomyReady && !frameIssue) ? "status-ok" : "status-warn"}>
+                  {runtime.state === "completed" ? "УПРАЖНЕНИЕ · ГОТОВО" : frameIssue ?? calibrationMessage}
                 </span>
               </div>
             </div>
@@ -427,6 +496,7 @@ function categoryTitle(category: Drill["category"]) {
 }
 
 function chime() {
+  if (typeof AudioContext === "undefined") return;
   const audio = new AudioContext();
   const oscillator = audio.createOscillator();
   const gain = audio.createGain();

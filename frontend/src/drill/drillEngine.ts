@@ -11,6 +11,17 @@ export function createDrillRuntime(): DrillRuntime {
   return { state: "calibrating", checkpointIndex: 0, validSince: null, match: null };
 }
 
+// The hands can rotate around a stationary grip. Compare both wrists with
+// the direction of the reference transition instead of testing only its centre.
+function advancedWrists(drill: Drill, index: number, last: number[], now: number[]) {
+  const before = drill.checkpoints[index-1].targetPose!.landmarks;
+  const after = drill.checkpoints[index].targetPose!.landmarks;
+  const delta = ["left_wrist", "right_wrist"].flatMap(k => [after[k].x-before[k].x, after[k].y-before[k].y]);
+  const length = Math.hypot(...delta);
+  const projection = delta.reduce((sum,d,i) => sum + d * (now[i]-last[i]), 0) / length;
+  return projection >= Math.min(.14, Math.max(.055, .25*length));
+}
+
 export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent): DrillRuntime {
   if (event.type === "retry") {
     return { state: "ready", checkpointIndex: 0, validSince: null, match: null };
@@ -36,7 +47,11 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
   // Adjacent strike targets overlap by design. A held guard must not also
   // validate the chamber, extension and finish. Measure in torso lengths.
   const prev = runtime.previousHands;
-  const moved = !strike || (hands && (!prev || Math.hypot(hands[0] - prev[0], hands[1] - prev[1]) >= .05));
+  const wrists = strike && checkpoint.targetPose?.frame
+    ? ["left_wrist_x","left_wrist_y","right_wrist_x","right_wrist_y"].map(k => event.features?.[k] ?? NaN) : undefined;
+  const moved = !strike || (hands && (!prev || (wrists && runtime.previousWrists
+    ? advancedWrists(drill, runtime.checkpointIndex, runtime.previousWrists, wrists)
+    : Math.hypot(hands[0] - prev[0], hands[1] - prev[1]) >= .05)));
   const matched = matchCheckpoint(
     event.features,
     checkpoint,
@@ -49,9 +64,9 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
     matched.state.validSince = null;
   }
   if (!matched.match.passed) {
-    return { ...runtime, lastPoseMs: event.timeMs, match: matched.match, validSince: matched.state.validSince };
+    return { ...runtime, waitingForChange: Boolean(prev && hands && !moved && event.enoughSamples), lastPoseMs: event.timeMs, match: matched.match, validSince: matched.state.validSince };
   }
-  const startedAt = runtime.startedAt ?? event.timeMs;
+  const startedAt = runtime.startedAt ?? (checkpoint.targetPose?.frame ? matched.state.validSince : null) ?? event.timeMs;
   const nextIndex = runtime.checkpointIndex + 1;
   if (nextIndex >= drill.checkpoints.length) {
     return {
@@ -66,6 +81,7 @@ export function stepDrill(runtime: DrillRuntime, drill: Drill, event: DrillEvent
   return {
     state: "running",
     lastPoseMs: event.timeMs,
+    previousWrists: wrists,
     previousHands: strike ? hands : undefined,
     checkpointIndex: nextIndex,
     startedAt,

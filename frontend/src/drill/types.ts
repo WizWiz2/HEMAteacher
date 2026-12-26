@@ -20,6 +20,7 @@ export interface TargetLandmark {
 }
 
 export interface TargetPose {
+  frame?: import("../follow/reference").ReferencePose;
   landmarks: Record<string, TargetLandmark>;
   illustration?: "right-shoulder-guard";
   sword?: {
@@ -99,6 +100,8 @@ export type DrillState = "calibrating" | "ready" | "running" | "completed" | "fa
 
 export interface DrillRuntime {
   lastPoseMs?: number;
+  waitingForChange?: boolean;
+  previousWrists?: number[];
   previousHands?: [number, number];
   motion?: import("./continuousMotion").MotionAttempt;
   state: DrillState;

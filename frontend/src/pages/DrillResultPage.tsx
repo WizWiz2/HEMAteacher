@@ -4,7 +4,7 @@ export function DrillResultPage({ elapsedMs, onRetry, continuous = false, feedba
       <h2>{continuous ? "Движение распознано" : "Готово"}</h2>
       <p className="elapsed">{formatElapsed(elapsedMs)}</p>
       {continuous && <ul>{feedback.map(note => <li key={note}>{note}</li>)}</ul>}
-      <p className="muted">{continuous ? "Время цельной попытки. По этому ракурсу оцениваем движение тела; ориентацию лезвия и работу кистей без отдельного отслеживания меча не проверяем." : "Время от первой пройденной точки до последней. Это не оценка техники."}</p>
+      <p className="muted">{continuous ? "Время цельной попытки. По этому ракурсу оцениваем движение тела; ориентацию лезвия и работу кистей без отдельного отслеживания меча не проверяем." : "Время разбора. Камера проверяет видимые ориентиры позы. Хват и положение лезвия требуют отдельной проверки."}</p>
       <button type="button" onClick={onRetry}>Ещё раз</button>
     </div>
   );

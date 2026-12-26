@@ -12,7 +12,11 @@ try {
   const { liveFeatures } = await server.ssrLoadModule('/src/live/features.ts');
   const { matchCheckpoint } = await server.ssrLoadModule('/src/drill/checkpointMatcher.ts');
   const drills = JSON.parse(readFileSync(path.join(root, 'public/content/drills.json'), 'utf8'));
-  const guards = drills.flatMap(drill => drill.checkpoints.filter(cp => cp.targetPoseId === 'vom-tag').map(cp => ({ drill: drill.id, cp })));
+  const { loadReferences } = await server.ssrLoadModule('/src/follow/reference.ts');
+  const { withReferencePhases } = await server.ssrLoadModule('/src/drill/referencePhases.ts');
+  const refs = await loadReferences();
+  const guards = drills.filter(d => d.checkpoints[0].targetPoseId === 'vom-tag')
+    .map(d => ({ drill:d.id, cp:withReferencePhases(d, refs, 'side').checkpoints[0] }));
   const rows = [];
   for (const file of readdirSync(clipsDir).filter(name => name.endsWith('.json')).sort()) {
     const clip = JSON.parse(readFileSync(path.join(clipsDir, file), 'utf8'));
@@ -28,7 +32,7 @@ try {
       // Ground-truth labels remain geometrically known even for occluded joints.
       const normalized = normalizePose(raw, 'right', torsoPixels(raw, 0), 0, 'side');
       if (!normalized) throw new Error(`Invalid ground truth in ${file}, frame ${frame.frame}`);
-      const features = liveFeatures(normalized.landmarks, 0);
+      const features = liveFeatures(Object.fromEntries(Object.entries(normalized.landmarks).map(([k,p]) => [k,{...p,z:0}])), 0);
       guards.forEach(({ cp }, i) => {
         const result = matchCheckpoint(features, cp, states[i], frame.t_ms, true);
         states[i] = result.state;
