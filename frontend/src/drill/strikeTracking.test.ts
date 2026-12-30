@@ -3,7 +3,7 @@ import {motionPatternFor} from "./continuousMotion";
 import {startLesson,stepLesson} from "./lesson";
 import type {Drill,DrillRuntime} from "./types";
 import {maskInconsistentGrip,reviewStrikeTracking} from "./strikeTracking";
-import {prepareSequence,type RecognitionModel,type TimedFeatures} from "./motionRecognition";
+import {decide,prepareSequence,resampleTimed,sequencePath,type RecognitionModel,type TimedFeatures} from "./motionRecognition";
 
 const sample=(timeMs:number,x:number,y:number,drop=0):TimedFeatures=>({timeMs,features:{
   right_wrist_x:x,right_wrist_y:y-drop,left_wrist_x:x+.14,left_wrist_y:y,
@@ -73,4 +73,33 @@ describe("two-hand strike tracking",()=>{
     expect(lesson.attempts).toHaveLength(0);
     expect(lesson.stage).toBe("guard");
   });
+});
+
+it("reports a complete ambiguous side stroke as ambiguous, not partial or another drill",()=>{
+  const id="zwerchhau",rival="scheitelhau",third="schielhau";
+  const observed=[...clean,...Array.from({length:8},(_,i)=>({...clean.at(-1)!,timeMs:960+i*60}))];
+  const model:RecognitionModel={version:2,view:"side",channels:[],weights:Array(17).fill(1),scales:Array(17).fill(.3),
+    pathScales:Array(17).fill(.3),points:32,band:6,acceptDistance:4,margin:1.05,typicalMs:{[id]:1000,[rival]:1000,[third]:1000},
+    cutEnds:{[id]:[.45,1.3,-.2,.2]},templates:[]};
+  const frames=resampleTimed(observed,1000/30),seq=prepareSequence(frames,model.pathScales,32)!;
+  const typical=sequencePath(seq,model.pathScales);model.typicalPath={[id]:typical,[rival]:typical,[third]:typical};
+  const template=(drill:string,offset:number)=>({drill,body:"synthetic",level:"master",durationMs:900,
+    seq:seq.map(row=>row.map((v,j)=>j===0?v+offset:v))});
+  model.templates=[template(id,.5),template(rival,.1),template(third,.1)];
+  expect(decide(id,frames,model)).toEqual({kind:"other",drill:rival});
+  expect(decide(rival,frames,model)).toMatchObject({kind:"unknown",complete:true});
+  const pattern=motionPatternFor(id,"side")!,samples=observed.map(s=>({...s,vector:pattern.features.map(k=>s.features![k])}));
+  const drill:Drill={id,name:id,description:"",cameraView:"side",recognition:model,
+    checkpoints:Array.from({length:4},(_,i)=>({id:String(i),title:"synthetic",holdMs:300}))};
+  const runtime:DrillRuntime={state:"running",startedAt:0,checkpointIndex:2,validSince:null,match:null,
+    motion:{phase:"moving",message:"",samples:samples.slice(0,-1),baseline:samples[0].vector,last:samples.at(-2),settledSince:960}};
+  const final=samples.at(-1)!;
+  const inspection:Record<string,unknown>={};
+  const lesson=stepLesson({...startLesson(drill),stage:"cut",runtime,last:samples.at(-2)!.timeMs},drill,{
+    timeMs:final.timeMs,features:final.features!,smoothed:final.features!,enough:true,view:"side",inspection,
+  });
+  expect(lesson.attempts).toHaveLength(0);
+  expect(lesson.stage).toBe("retry");
+  expect(lesson.retryNote).toContain("образц");
+  expect(inspection.rivalDecision).toMatchObject({kind:"unknown",complete:true});
 });

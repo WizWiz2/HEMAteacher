@@ -205,7 +205,8 @@ export function stepLesson(s:Lesson, drill:Drill, o:Observation):Lesson {
     const correction=checks.find(c=>c.status==="adjust");
     const step=checks.find(c=>c.label==="Смена ног");
     const lead=checks.find(c=>c.label==="Ведущая нога");
-    const retryNote=viewHint==="front" ? "Похоже, ты шагаешь к камере. Выбери «Спереди» или встань боком." :
+    const retryNote=r.motion?.failureReason==="ambiguous" ? r.motion.message+(correction?" "+correction.cue:"") :
+      viewHint==="front" ? "Похоже, ты шагаешь к камере. Выбери «Спереди» или встань боком." :
       viewHint==="side" ? "Похоже, ты шагаешь поперёк кадра. Выбери «Сбоку» или встань лицом к камере." :
       correction ? correction.cue :
       lead ? lead.cue :

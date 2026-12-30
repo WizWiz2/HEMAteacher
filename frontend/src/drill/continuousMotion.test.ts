@@ -80,3 +80,26 @@ it("separates a frontal cut from a frozen wind-up on recorded landmarks", () => 
     }
   }
 });
+
+it("arms a quiet side guard despite an isolated ankle landmark jump, without treating walking as rest",()=>{
+  for(const id of ["zornhau","scheitelhau","krumphau","zwerchhau","schielhau"]) {
+    const p=motionPatternFor(id,"side")!;
+    const guard=p.templates[0].frames[0];
+    const d={...drill,id};
+    const run=(make:(i:number)=>number[])=>{
+      let r=stepDrill(createDrillRuntime(),d,{type:"quality",ok:true});
+      for(let i=0;i<=5;i++) {
+        const v=make(i);
+        r=stepDrill(r,d,{type:"sample",timeMs:i*60,features:Object.fromEntries(p.features.map((k,j)=>[k,v[j]])),
+          enoughSamples:true,cameraView:"side",mode:"motion"});
+      }
+      return r;
+    };
+    const jumped=run(i=>guard.map((v,j)=>j===2&&i===2?v+.18:v));
+    expect(jumped.motion?.phase,id).toBe("armed");
+    const walking=run(i=>guard.map((v,j)=>j>=2?v+i*.12:v));
+    expect(walking.motion?.phase,id).toBe("position");
+    const startingTheCut=run(i=>guard.map((v,j)=>j<2?v+i*.12:v));
+    expect(startingTheCut.motion?.phase,id).toBe("position");
+  }
+});

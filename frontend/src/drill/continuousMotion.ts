@@ -29,6 +29,10 @@ export interface MotionAttempt {
   awaitMove?: boolean;
   /** The previous settled segment may still continue before the retry timeout. */
   pendingReason?: string;
+  pendingAmbiguity?: boolean;
+  failureReason?: "ambiguous";
+  /** Median used only for the side strike's stationary arming gate. */
+  positionVector?: number[];
   highPairAt?: number;
   tempo?: number;
   /** Settle time at which the selected drill's whole movement was already observed (ambiguous, kept open): the tempo
@@ -130,8 +134,8 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
   const pattern=motionPatternFor(id,view)!;
   let attempt=runtime.motion ?? {phase:'position' as const,message:'Прими исходную позицию',samples:[]};
   if(attempt.phase==='failed' || attempt.phase==='passed')return runtime;
-  const fail=(message:string,outcome:'tracking_lost'|'incomplete'='incomplete'):DrillRuntime=>({...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
-    motion:{...attempt,phase:'failed',message,outcome}});
+  const fail=(message:string,outcome:'tracking_lost'|'incomplete'='incomplete',failureReason?:MotionAttempt["failureReason"]):DrillRuntime=>({...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
+    motion:{...attempt,phase:'failed',message,outcome,failureReason}});
   if(attempt.last && timeMs<=attempt.last.timeMs)return runtime;
   const vector=pattern.features.map(name=>features?.[name] ?? NaN);
   if(!enough || !vector.every(Number.isFinite)) {
@@ -151,14 +155,32 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     frontStrike ? distance(a.slice(0, 2), b.slice(0, 2)) : distance(a, b);
   if(attempt.phase==='position') {
     const nearStart=!id.endsWith('hau') || vector[1] > .55;
-    const stable = !attempt.last || stillDistance(vector, attempt.last.vector) < (frontStrike ? .07 : .035);
+    const sideStrike=view==="side"&&id.endsWith("hau");
+    // A side ankle landmark can jitter even after the actual guard was held.
+    // Use the static pose gate's 100ms / at least three observations
+    // (at most 250ms) median only for the ankle coordinates. Keep raw
+    // hand stability and the original full-vector bound: actual hand
+    // travel and sustained steps still reset the hold. No smoothing
+    // of onset, motion or classification.
+    const history=sideStrike?[...attempt.samples.filter(s=>timeMs-s.timeMs<=250),sample]:[];
+    const span=timeMs-(history.at(-3)?.timeMs??timeMs);
+    const windowMs=Math.max(100,Math.min(250,span));
+    const recent=history.filter(s=>timeMs-s.timeMs<=windowMs);
+    const positionVector=sideStrike&&recent.length>=3?vector.map((v,j)=>{
+      if (!pattern.features[j].includes("_ankle_")) return v;
+      const values=recent.map(s=>s.vector[j]).sort((a,b)=>a-b);
+      return (values[Math.floor((values.length-1)/2)]+values[Math.ceil((values.length-1)/2)])/2;
+    }):vector;
+    const previous=attempt.positionVector??attempt.last?.vector;
+    const stable = !previous || stillDistance(positionVector,previous) < (frontStrike ? .07 : .035);
     const since=nearStart&&stable?(runtime.validSince??timeMs):null;
     if(inspection) {
-      inspection.start={nearStart,stable,stillMs:since==null?0:timeMs-since,requiredMs:200};
+      inspection.start={nearStart,stable,stillMs:since==null?0:timeMs-since,requiredMs:200,
+        ...(sideStrike?{stabilitySamples:recent.length,stabilityWindowMs:windowMs}: {})};
       inspection.why=!nearStart?"Кисти ниже исходного положения":!stable?"Поза меняется":"Проверяю устойчивость";
     }
     const armed=since!==null && timeMs-since>=200;
-    return {...runtime,validSince:since,match:null,motion:{phase:armed?'armed':'position',message:armed?'Готов. Выполни движение целиком':'Прими исходную позицию',baseline:vector,last:sample,samples:[]}};
+    return {...runtime,validSince:since,match:null,motion:{phase:armed?'armed':'position',message:armed?'Готов. Выполни движение целиком':'Прими исходную позицию',baseline:vector,last:sample,samples:armed?[]:history,positionVector:!armed&&sideStrike?positionVector:undefined}};
   }
   if(attempt.phase==='armed') {
     // keep a short pre-roll: onset is detected only after the pose has left the baseline, but the movement's start
@@ -320,14 +342,21 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     }
     // A partial trajectory can be nearest to a different cut without
     // completing that cut. Require its own completion check as well.
-    if(decision.kind==='other' && (!goal || decide(decision.drill,segment,model).kind==='accepted')) {
+    const rivalDecision=decision.kind==="other"&&goal ? decide(decision.drill,segment,model) : undefined;
+    if(inspection&&rivalDecision)inspection.rivalDecision=rivalDecision;
+    if(decision.kind==='other' && (!goal || rivalDecision?.kind==='accepted')) {
       return {...runtime,state:'failed',finishedAt:timeMs,match:null,validSince:null,
         motion:{...attempt,phase:'failed',samples,last:sample,lookedLike:decision.drill,outcome:'other_drill',
           message:`Похоже на ${DRILL_NAMES[decision.drill] ?? decision.drill}, а не ${DRILL_NAMES[id] ?? id}. Повтори выбранное движение`}};
     }
     if(distance(vector,attempt.baseline!)<extent*.3)return fail('Движение не удалось уверенно распознать. Повтори цельную попытку');
     // Not a recognisable whole movement yet (e.g. a pause mid-movement): keep the attempt open.
-    if(decision.kind==="other") return fail("Вижу только часть движения. Заверши удар и задержись на полсекунды.");
+    if(decision.kind==="other") {
+      if(rivalDecision?.kind==="unknown"&&!rivalDecision.incomplete)
+        return fail(rivalDecision.complete?"Движение завершено, но несколько образцов слишком похожи. Попробуй другой ракурс."
+          :"Не удалось уверенно определить тип удара. Попробуй другой ракурс.","incomplete","ambiguous");
+      return fail("Вижу только часть движения. Заверши удар и задержись на полсекунды.");
+    }
     const completeAt=attempt.completeAt ?? (decision.complete ? timeMs : undefined);
     // A step that has not yet come back into stance is re-checked at the next settle without requiring a new movement
     // burst; a strike stopped short or an ambiguous movement waits for more movement.
@@ -336,13 +365,14 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
       decision.hiddenGrip ? "Покажи обе кисти на финише. Слегка развернись к камере и повтори." :
       decision.complete ? "Два образца слишком похожи. Попробуй другой ракурс." :
       "Движение видно, но нет уверенного совпадения. Проверь ракурс и повтори.";
-    return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason,samples,last:sample,quietSince,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};
+    return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason,pendingAmbiguity:!!decision.complete&&!decision.incomplete&&!decision.hiddenGrip,samples,last:sample,quietSince,settledSince:undefined,awaitMove:decision.incomplete!=='stance',completeAt,message:'Продолжай движение до конца'}};
   }
   if(quietSince!=null && timeMs-quietSince>=1600)
     return fail(attempt.pendingReason ?? (movingFrames<4 ? "Слишком мало кадров движения. Повтори чуть медленнее." :
       !canFinish ? "Камера видит слишком мало движения. Начни из стойки и заверши удар." :
-      "Не удалось выделить полный удар. Вернись в стойку и повтори после команды."));
-  return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason:quietSince==null?undefined:attempt.pendingReason,samples,last:sample,settledSince,quietSince,awaitMove,message:awaitMove?'Продолжай движение до конца':'Двигайся без остановок'}};
+      "Не удалось выделить полный удар. Вернись в стойку и повтори после команды."),
+      "incomplete",attempt.pendingReason&&attempt.pendingAmbiguity?"ambiguous":undefined);
+  return {...runtime,checkpointIndex:progressIndex,motion:{...attempt,pendingReason:quietSince==null?undefined:attempt.pendingReason,pendingAmbiguity:quietSince==null?undefined:attempt.pendingAmbiguity,samples,last:sample,settledSince,quietSince,awaitMove,message:awaitMove?'Продолжай движение до конца':'Двигайся без остановок'}};
 }
 
 /** Observable differences, separate from recognition; no claims about blade/edge. */
