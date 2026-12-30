@@ -1,3 +1,4 @@
+import { reviewStrikeTracking } from "./strikeTracking";
 import { checkStrike, checkHint, sideHighCut, reversePass, leadCue } from "./strikeChecks";
 import patternsData from './motionPatterns.json';
 import modelData from './motionModel.json';
@@ -239,7 +240,16 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
     // radius, with no extra time or travel. Never pad the capture itself.
     const end=outbound.at(-1)!;
     const segment=turn>=0 ? [...frames,end,end] : frames;
-    const decision=decide(id,segment,model,attempt.completeAt!==undefined?segment.filter(s=>s.timeMs<=attempt.completeAt!):segment,inspection);
+    const review=id.endsWith("hau") ? reviewStrikeTracking(id,outbound,model,turn>=0,attempt.completeAt,inspection,!!goal) : undefined;
+    const decision=review?.original??decide(id,segment,model,attempt.completeAt!==undefined?segment.filter(s=>s.timeMs<=attempt.completeAt!):segment,inspection);
+    // A provisional split is not a decision. If the two observed-track
+    // interpretations disagree, wait for the finish; a settled
+    // disagreement cannot consume a technique attempt.
+    if(review&&!review.consistent){
+      if(inspection) inspection.why="Несогласованное отслеживание кистей";
+      if(turn>=0)return {...runtime,motion:{...attempt,samples,last:sample,lastTurn:timeMs,settledSince,quietSince}};
+      return fail("Камера потеряла согласованность кистей. Повтори удар перед камерой","tracking_lost");
+    }
     if(inspection) {
       inspection.decision=decision;
       inspection.why=decision.kind==="accepted"?"Распознано":decision.kind==="other"?"Ближе к "+decision.drill:
@@ -302,10 +312,11 @@ export function stepContinuous(runtime: DrillRuntime, id: string, timeMs: number
         if (back && back.bestDistance * model.margin < decision.distance)
           return fail('Похоже на возврат в стойку. Начни удар из исходного положения');
       }
-      const feedback=motionFeedback(id,outbound,pattern,view,model.finishLean?.[id]);
+      const measured=review?.affected?review.samples:outbound;
+      const feedback=motionFeedback(id,measured,pattern,view,model.finishLean?.[id]);
       if(decision.slow) feedback.unshift(`Движение распознано, но выполнено слишком медленно (примерно в ${decision.tempo.toFixed(1)} раза дольше образцов). Попробуй выполнить его слитно, без пауз.`);
       return {...runtime,state:'completed',checkpointIndex:count-1,finishedAt:timeMs,validSince:null,match:null,
-        motion:{...attempt,phase:'passed',samples:outbound,last:outbound.at(-1),similarity:decision.similarity,tempo:decision.tempo,message:'Движение распознано',outcome:'recognized',feedback:feedback.slice(0,2)}};
+        motion:{...attempt,phase:'passed',samples:measured,last:measured.at(-1),similarity:decision.similarity,tempo:decision.tempo,message:'Движение распознано',outcome:'recognized',feedback:feedback.slice(0,2)}};
     }
     // A partial trajectory can be nearest to a different cut without
     // completing that cut. Require its own completion check as well.

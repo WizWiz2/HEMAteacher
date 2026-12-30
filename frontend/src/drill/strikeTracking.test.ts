@@ -1,0 +1,68 @@
+import {describe,expect,it} from "vitest";
+import {motionPatternFor} from "./continuousMotion";
+import {startLesson,stepLesson} from "./lesson";
+import type {Drill,DrillRuntime} from "./types";
+import {maskInconsistentGrip,reviewStrikeTracking} from "./strikeTracking";
+import {prepareSequence,type RecognitionModel,type TimedFeatures} from "./motionRecognition";
+
+const sample=(timeMs:number,x:number,y:number,drop=0):TimedFeatures=>({timeMs,features:{
+  right_wrist_x:x,right_wrist_y:y-drop,left_wrist_x:x+.14,left_wrist_y:y,
+  action_hand_x:x,action_hand_y:y-drop,right_elbow_x:x-.2,right_elbow_y:y-.3-drop/2,
+  left_elbow_x:x-.2,left_elbow_y:y-.3,hand_center_x:x+.07,hand_center_y:y-drop/2,
+  hand_distance:Math.hypot(.14,drop),nose_y:1.1,
+  left_shoulder_x:.15,right_shoulder_x:-.15,left_shoulder_y:.8,right_shoulder_y:.8,
+  left_ankle_x:-.2,right_ankle_x:.2,left_ankle_y:-1,right_ankle_y:-1,root_x:0,
+}});
+const clean=Array.from({length:16},(_,i)=>sample(i*60,-.6+i*.07,.9+i*.025));
+const damaged=clean.map((s,i)=>sample(s.timeMs,-.6+i*.07,.9+i*.025,[6,7,9].includes(i)?1.1:0));
+
+describe("two-hand strike tracking",()=>{
+  it("masks unilateral transient divergence without modifying observations or pretending the grip was seen",()=>{
+    const result=maskInconsistentGrip(damaged);
+    expect(result.affected).toBe(3);
+    expect(result.samples[6].features?.right_wrist_y).toBeUndefined();
+    expect(result.samples[6].features?.right_elbow_y).toBeUndefined();
+    expect(result.samples[6].features?.hand_center_y).toBeUndefined();
+    expect(result.samples[6].features?.action_hand_y).toBe(damaged[6].features?.left_wrist_y);
+    expect(result.samples[0]).toBe(damaged[0]);
+    expect(damaged[6].features?.right_wrist_y).toBeDefined();
+  });
+  it("does not speed-limit coherent two-handed movements",()=>{
+    const fast=Array.from({length:6},(_,i)=>sample(i*60,i*.8,1+i*.3));
+    expect(maskInconsistentGrip(fast).affected).toBe(0);
+  });
+  it("does not name another drill when its decisive similarity depends on corrupted tracking",()=>{
+    const model:RecognitionModel={version:2,channels:[],weights:Array(17).fill(1),scales:Array(17).fill(.3),
+      pathScales:Array(17).fill(.3),points:32,band:6,acceptDistance:4,margin:1.05,typicalMs:{zwerchhau:1000,zornhau:1000},templates:[]};
+    model.templates=[
+      {drill:"zwerchhau",body:"synthetic",level:"master",durationMs:900,seq:prepareSequence(clean,model.pathScales,32)!},
+      {drill:"zornhau",body:"synthetic",level:"master",durationMs:900,seq:prepareSequence(damaged,model.pathScales,32)!},
+    ];
+    const result=reviewStrikeTracking("zwerchhau",damaged,model);
+    expect(result.original.kind).toBe("other");
+    expect(result.consistent).toBe(false);
+    expect(result.affected).toBe(3);
+    expect(reviewStrikeTracking("zornhau",clean,model).consistent).toBe(true);
+    expect(reviewStrikeTracking("zwerchhau",clean,model).original.kind).toBe("accepted");
+    // The actual lesson starts with a synthetic, already captured moving
+    // attempt. Settle at the held endpoint; no failed technique attempt
+    // may be recorded solely because of the corrupted rival match.
+    const held=(frames:TimedFeatures[])=>[...frames,...Array.from({length:8},(_,i)=>({...frames.at(-1)!,timeMs:960+i*60}))];
+    const observed=held(damaged),truth=held(clean);
+    model.templates[0].seq=prepareSequence(truth,model.pathScales,32)!;
+    model.templates[1].seq=prepareSequence(observed,model.pathScales,32)!;
+    const pattern=motionPatternFor("zwerchhau","front")!;
+    const samples=observed.map(s=>({...s,vector:pattern.features.map(k=>s.features![k])}));
+    const drill:Drill={id:"zwerchhau",name:"Zwerchhau",description:"",cameraView:"side",recognition:model,
+      checkpoints:Array.from({length:4},(_,i)=>({id:String(i),title:"synthetic",holdMs:300}))};
+    const runtime:DrillRuntime={state:"running",startedAt:0,checkpointIndex:2,validSince:null,match:null,
+      motion:{phase:"moving",message:"",samples:samples.slice(0,-1),baseline:samples[0].vector,last:samples.at(-2),
+        settledSince:960}};
+    const final=samples.at(-1)!;
+    const lesson=stepLesson({...startLesson(drill),stage:"cut",runtime,last:samples.at(-2)!.timeMs},drill,{
+      timeMs:final.timeMs,features:final.features!,smoothed:final.features!,enough:true,view:"front",
+    });
+    expect(lesson.attempts).toHaveLength(0);
+    expect(lesson.stage).toBe("guard");
+  });
+});
