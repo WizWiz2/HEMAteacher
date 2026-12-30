@@ -31,19 +31,27 @@ describe("two-hand strike tracking",()=>{
     const fast=Array.from({length:6},(_,i)=>sample(i*60,i*.8,1+i*.3));
     expect(maskInconsistentGrip(fast).affected).toBe(0);
   });
-  it("does not name another drill when its decisive similarity depends on corrupted tracking",()=>{
+  it("reviews the entire time window at 60fps, including the middle of a burst",()=>{
+    const highRate=Array.from({length:36},(_,i)=>sample(i*1000/60,-.5+i*.012,1,i>=8&&i<=22?1.1:0));
+    const result=maskInconsistentGrip(highRate);
+    expect(result.affected).toBe(15);
+    expect(result.samples[15].features?.right_wrist_y).toBeUndefined();
+  });
+  it.each(["zornhau","scheitelhau","krumphau","zwerchhau","schielhau"])(
+    "%s does not name another drill when the rival match depends on corrupted tracking",id=>{
+    const rival=id==="zwerchhau"?"zornhau":"zwerchhau";
     const model:RecognitionModel={version:2,channels:[],weights:Array(17).fill(1),scales:Array(17).fill(.3),
-      pathScales:Array(17).fill(.3),points:32,band:6,acceptDistance:4,margin:1.05,typicalMs:{zwerchhau:1000,zornhau:1000},templates:[]};
+      pathScales:Array(17).fill(.3),points:32,band:6,acceptDistance:4,margin:1.05,typicalMs:{[id]:1000,[rival]:1000},templates:[]};
     model.templates=[
-      {drill:"zwerchhau",body:"synthetic",level:"master",durationMs:900,seq:prepareSequence(clean,model.pathScales,32)!},
-      {drill:"zornhau",body:"synthetic",level:"master",durationMs:900,seq:prepareSequence(damaged,model.pathScales,32)!},
+      {drill:id,body:"synthetic",level:"master",durationMs:900,seq:prepareSequence(clean,model.pathScales,32)!},
+      {drill:rival,body:"synthetic",level:"master",durationMs:900,seq:prepareSequence(damaged,model.pathScales,32)!},
     ];
-    const result=reviewStrikeTracking("zwerchhau",damaged,model);
+    const result=reviewStrikeTracking(id,damaged,model);
     expect(result.original.kind).toBe("other");
     expect(result.consistent).toBe(false);
     expect(result.affected).toBe(3);
-    expect(reviewStrikeTracking("zornhau",clean,model).consistent).toBe(true);
-    expect(reviewStrikeTracking("zwerchhau",clean,model).original.kind).toBe("accepted");
+    expect(reviewStrikeTracking(rival,clean,model).consistent).toBe(true);
+    expect(reviewStrikeTracking(id,clean,model).original.kind).toBe("accepted");
     // The actual lesson starts with a synthetic, already captured moving
     // attempt. Settle at the held endpoint; no failed technique attempt
     // may be recorded solely because of the corrupted rival match.
@@ -51,9 +59,9 @@ describe("two-hand strike tracking",()=>{
     const observed=held(damaged),truth=held(clean);
     model.templates[0].seq=prepareSequence(truth,model.pathScales,32)!;
     model.templates[1].seq=prepareSequence(observed,model.pathScales,32)!;
-    const pattern=motionPatternFor("zwerchhau","front")!;
+    const pattern=motionPatternFor(id,"front")!;
     const samples=observed.map(s=>({...s,vector:pattern.features.map(k=>s.features![k])}));
-    const drill:Drill={id:"zwerchhau",name:"Zwerchhau",description:"",cameraView:"side",recognition:model,
+    const drill:Drill={id,name:id,description:"",cameraView:"side",recognition:model,
       checkpoints:Array.from({length:4},(_,i)=>({id:String(i),title:"synthetic",holdMs:300}))};
     const runtime:DrillRuntime={state:"running",startedAt:0,checkpointIndex:2,validSince:null,match:null,
       motion:{phase:"moving",message:"",samples:samples.slice(0,-1),baseline:samples[0].vector,last:samples.at(-2),

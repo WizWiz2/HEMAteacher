@@ -14,13 +14,14 @@ const MAX_PAIR_MS=180, JUMP=.6, GRIP_WIDENING=.55, OTHER_MAX=.3;
  * wrist observations withheld. Never fabricate a missing wrist or promote
  * an uncertain observation into a two-handed technique measurement. */
 export function maskInconsistentGrip<T extends TimedFeatures>(samples:T[]) {
-  let affected=0,ambiguous=false;
+  let affected=0,ambiguous=false,from=0;
   const masked=samples.map((s,i)=>{
     const l=wrist(s.features,"left"),r=wrist(s.features,"right"),gap=distance(l,r);
     if(!Number.isFinite(gap))return s;
     const suspects=new Set<Hand>();
-    for(let j=Math.max(0,i-6);j<=Math.min(samples.length-1,i+6);j++){
-      if(j===i||Math.abs(s.timeMs-samples[j].timeMs)>MAX_PAIR_MS)continue;
+    while(from<i&&s.timeMs-samples[from].timeMs>MAX_PAIR_MS)from++;
+    for(let j=from;j<samples.length&&samples[j].timeMs-s.timeMs<=MAX_PAIR_MS;j++){
+      if(j===i)continue;
       const q=samples[j],ql=wrist(q.features,"left"),qr=wrist(q.features,"right");
       const widening=gap-distance(ql,qr),dl=distance(l,ql),dr=distance(r,qr);
       // Coherent fast movement (both wrists travelling together), a mere
